@@ -19,7 +19,7 @@ x-log: &log
 
 services:
   db:
-    image: postgres:16
+    image: postgres:19
     restart: unless-stopped
     logging: *log
     environment:
