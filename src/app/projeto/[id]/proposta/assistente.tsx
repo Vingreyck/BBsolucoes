@@ -252,7 +252,6 @@ function EscolherEquipamento({
                   descricaoDoUso(o),
                   o.linha.tipo === "microinversor" && o.linha.modulosPorUnidade ? `${o.linha.modulosPorUnidade} módulos por micro` : null,
                   o.linha.fases ? (o.linha.fases === 1 ? "monofásico" : "trifásico") : null,
-                  o.linha.precoUnitario !== null ? `custo ${moeda(o.linha.precoUnitario)}` : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -624,6 +623,7 @@ export function AssistenteDaProposta({
       }
     }
     setLeitura({ arquivo, mudou, conta });
+    if (conta.aviso) abrir("consumo");
   }
 
   async function lerDoDossie() {
@@ -769,7 +769,9 @@ export function AssistenteDaProposta({
                 </label>
               ))}
             </div>
-            <small className="ap-explica">O histórico da conta de luz. Mês em branco recebe a média dos outros.</small>
+            <small className="ap-explica">
+              O histórico da conta de luz, cada valor no seu mês (a conta costuma listar do mais novo para o mais velho). Mês em branco recebe a média dos outros.
+            </small>
           </>
         )}
         <div className="ap-tarifa">
@@ -825,7 +827,6 @@ export function AssistenteDaProposta({
   if (vistoria?.areaUtilM2) sozinhos.push({ texto: `Telhado: ${br(vistoria.areaUtilM2)} m² úteis`, titulo: `Vistoria nº ${vistoria.osNumero}` });
   if (vistoria?.sombra) sozinhos.push({ texto: vistoria.sombra, titulo: `Vistoria nº ${vistoria.osNumero}` });
   if (e.kitAutomatico && e.modulo && r.kwpNecessario) sozinhos.push({ texto: "Kit dimensionado", titulo: "Módulos que zeram as contas e o inversor pela relação CC/CA" });
-  if (r.custoKit !== null && e.custoKitManual === null && r.precoFinal) sozinhos.push({ texto: "Preço pelo catálogo", titulo: "Custos do catálogo, da empresa, margem e imposto" });
   const voltar = origem === "esteira" ? "/esteira" : `/projeto/${projetoId}`;
   const lugar = [cliente.cidade, cliente.uf].filter(Boolean).join("/");
 
@@ -959,6 +960,11 @@ export function AssistenteDaProposta({
                 {temContaDeBeneficiaria && beneficiarias.length === 0 ? " O dossiê tem conta de outra unidade: dá para pôr no rateio." : ""}
               </span>
             </div>
+          )}
+          {leitura?.conta.aviso && !lendo && (
+            <p className="ap-aviso ap-aviso-atencao pc-conta-recado" role="alert">
+              {leitura.conta.aviso}
+            </p>
           )}
         </section>
 
@@ -1169,10 +1175,6 @@ export function AssistenteDaProposta({
                 Quantidade
                 <CampoNumero valor={e.modulo.qtd || null} inteiro aoMudar={(n) => mudar({ modulo: { ...e.modulo!, qtd: n ?? 0 }, kitAutomatico: false })} />
               </label>
-              <label className="ap-campo">
-                Custo unitário (R$)
-                <CampoNumero valor={e.modulo.precoUnitario} aoMudar={(n) => mudar({ modulo: { ...e.modulo!, precoUnitario: n } })} />
-              </label>
               <span />
             </div>
           ) : (
@@ -1218,10 +1220,6 @@ export function AssistenteDaProposta({
               <label className="ap-campo">
                 Quantidade
                 <CampoNumero valor={l.qtd || null} inteiro aoMudar={(n) => mudar({ inversores: e.inversores.map((x, j) => (j === i ? { ...x, qtd: n ?? 0 } : x)), kitAutomatico: false })} />
-              </label>
-              <label className="ap-campo">
-                Custo unitário (R$)
-                <CampoNumero valor={l.precoUnitario} aoMudar={(n) => mudar({ inversores: e.inversores.map((x, j) => (j === i ? { ...x, precoUnitario: n } : x)) })} />
               </label>
               <button type="button" className="ap-icone-botao" aria-label="Tirar" onClick={() => mudar({ inversores: e.inversores.filter((_, j) => j !== i), kitAutomatico: false })}>
                 <Trash2 size={15} aria-hidden />
@@ -1352,7 +1350,7 @@ export function AssistenteDaProposta({
               ))}
             </div>
             <div className="ap-secao-topo">
-              <span className="ap-explica">Outros itens do kit (estrutura, string box, cabos), quando o distribuidor não manda junto.</span>
+              <span className="ap-explica">Outros itens que vão no kit (estrutura, string box, cabos), para aparecerem na proposta. O valor entra no custo total do kit.</span>
               <button type="button" className="link-acao" onClick={() => mudar({ outrosItens: [...e.outrosItens, { nome: "", qtd: 1, precoUnitario: null }] })}>
                 <Plus size={13} aria-hidden /> Item
               </button>
@@ -1366,10 +1364,6 @@ export function AssistenteDaProposta({
                 <label className="ap-campo">
                   Quantidade
                   <CampoNumero valor={o.qtd} inteiro aoMudar={(n) => mudar({ outrosItens: e.outrosItens.map((x, j) => (j === i ? { ...x, qtd: n ?? 0 } : x)) })} />
-                </label>
-                <label className="ap-campo">
-                  Custo unitário (R$)
-                  <CampoNumero valor={o.precoUnitario} aoMudar={(n) => mudar({ outrosItens: e.outrosItens.map((x, j) => (j === i ? { ...x, precoUnitario: n } : x)) })} />
                 </label>
                 <button type="button" className="ap-icone-botao" aria-label="Tirar o item" onClick={() => mudar({ outrosItens: e.outrosItens.filter((_, j) => j !== i) })}>
                   <Trash2 size={15} aria-hidden />
@@ -1392,14 +1386,8 @@ export function AssistenteDaProposta({
           <div className="ap-grade">
             <label className="ap-campo">
               Custo do kit (R$)
-              <CampoNumero valor={e.custoKitManual} placeholder={r.custoKit !== null && e.custoKitManual === null ? br(r.custoKit, 2) : "Total do distribuidor"} aoMudar={(n) => mudar({ custoKitManual: n })} />
-              <small>
-                {e.custoKitManual !== null
-                  ? "Total digitado (vale sobre a soma)."
-                  : r.custoKit !== null
-                    ? `Pelos custos do catálogo: ${moeda(r.custoKit)}.`
-                    : "O total que o distribuidor cobra pelo kit."}
-              </small>
+              <CampoNumero valor={e.custoKitManual} placeholder="Total do distribuidor" aoMudar={(n) => mudar({ custoKitManual: n })} />
+              <small>O total que o distribuidor cobra pelo kit fechado (módulos, inversor e estrutura).</small>
             </label>
             <label className="ap-campo">
               Preço de venda (R$)

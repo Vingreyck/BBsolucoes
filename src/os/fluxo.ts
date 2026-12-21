@@ -4,6 +4,7 @@ import { and, eq, like, notInArray, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import { sincronizarBaixa } from "@/estoque/baixa";
+import { garantirPrevisto } from "@/estoque/previsto";
 import { aproveitarVistoria } from "@/projeto/aproveitar-vistoria";
 import { avancarPorDocumentos } from "@/projeto/automatico";
 import { ETAPA_DA_OS, ETAPA_ESPERA_VISTORIA, moverNaEsteira } from "@/projeto/esteira";
@@ -528,6 +529,8 @@ export async function criarOs(ator: Ator, dados: NovaOs): Promise<{ id: string; 
             if (nova) await evento(c, "esteira", { etapa: nova.nome, projetoId: projeto.id }, true);
           }
         }
+        // Instalação de um projeto: o kit vira o material previsto, que o técnico confirma no app.
+        await garantirPrevisto(tx, os);
         return { id: os.id, numero: os.numero, os };
       });
       if (dados.responsavelId && dados.responsavelId !== ator.id) {
@@ -705,6 +708,8 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
       para: campoRelogio(para),
       ...(motivo ? { motivo } : {}),
     });
+    // O kit pode ter sido escolhido depois da OS aberta: o previsto nasce ao agendar, se ainda não tem.
+    await garantirPrevisto(c.tx, c.os);
     avisarResponsavel(c, c.os.responsavelId, reagendando ? "reagendada" : "agendada", para);
   },
 

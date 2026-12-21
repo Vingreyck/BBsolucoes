@@ -10,6 +10,15 @@
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  ajustesDaContagem,
+  eanValido,
+  ehMotivoSaida,
+  itemPeloCodigo,
+  juntarVariasNotas,
+  lerCsv,
+  lerPlanilha,
+  MOTIVOS_SAIDA,
+  previstoDoKit,
   chaveDoNome,
   diferencaDaBaixa,
   ehXmlDeNota,
@@ -233,4 +242,77 @@ export function testarEstoque(confere: Confere, _igual?: Igual): void {
   igual(situacaoDoSaldo(3, 5), "baixo", "abaixo do mínimo");
   igual(situacaoDoSaldo(5, 5), "ok", "no mínimo está ok");
   igual(situacaoDoSaldo(3, null), "ok", "sem mínimo, sem aviso");
+
+  // ---------------------------------------------------------------- código de barras (rodada 3)
+  igual(eanValido("7891234567895"), "7891234567895", "EAN-13 com dígito certo vale");
+  igual(eanValido("789 1234 56789-5"), "7891234567895", "EAN com espaço e traço vira só números");
+  igual(eanValido("7891234567890"), null, "dígito verificador errado não vale");
+  igual(eanValido("SEM GTIN"), null, "SEM GTIN não é código");
+  igual(eanValido("12345"), null, "código curto não é EAN");
+  const comEan = lerXmlDaNota(XML_KIT.replace("<cProd>KIT-55</cProd>", "<cProd>KIT-55</cProd><cEAN>SEM GTIN</cEAN><cEANTrib>7891234567895</cEANTrib>"));
+  igual(comEan?.itens[0]?.ean, "7891234567895", "EAN da nota vem do cEANTrib quando o cEAN é SEM GTIN");
+  const prateleira = [
+    { id: "a", nome: "Conector MC4 (par)", codigo: "MC4", ean: "7891234567895" },
+    { id: "b", nome: "Fita isolante", codigo: null, ean: null },
+  ];
+  igual(itemPeloCodigo("7891234567895", prateleira)?.id, "a", "o leitor acha o item pelo EAN");
+  igual(itemPeloCodigo("mc4", prateleira)?.id, "a", "ou pelo código do fornecedor");
+  igual(itemPeloCodigo("0000000000000", prateleira), null, "código que ninguém tem: nada");
+  igual(sugerirItem({ descricao: "QUALQUER COISA", codigo: null, ean: "7891234567895" }, [{ ...prateleira[0], modeloEquipamentoId: null }], []).itemId, "a", "a nota acha o item pelo EAN antes do nome");
+
+  // ---------------------------------------------------------------- planilha
+  const csv = lerCsv("Relatório de estoque;;\nProduto;Qtd;Un;Custo unit.;Cód. barras\n\"Cabo solar 6mm; preto\";120;MT;5,50;7891234567895\nConector MC4;40;PAR;9,9;\nDisjuntor 40A;;UN;30;\nTOTAL;160;;;\n");
+  igual(csv[2], ["Cabo solar 6mm; preto", "120", "MT", "5,50", "7891234567895"], "CSV com ponto e vírgula e aspas");
+  const planilha = lerPlanilha(csv);
+  confere(planilha !== null, "acha a linha de títulos mesmo com um título antes");
+  igual(planilha?.colunas, { nome: 0, quantidade: 1, unidade: 2, custo: 3, ean: 4 }, "colunas reconhecidas pelo nome");
+  igual(planilha?.linhas.map((l) => [l.descricao, l.quantidade, l.unidade, l.valorUnitario, l.ean]), [
+    ["Cabo solar 6mm; preto", 120, "m", 5.5, "7891234567895"],
+    ["Conector MC4", 40, "par", 9.9, null],
+  ], "linhas da planilha com unidade, custo e EAN; o TOTAL fica de fora");
+  igual(planilha?.ignoradas, 1, "linha sem quantidade é contada como ignorada");
+  igual(lerPlanilha([["a", "b"], ["1", "2"]]), null, "planilha sem coluna de nome: nada");
+
+  // ---------------------------------------------------------------- várias notas
+  const n1 = lerXmlDaNota(XML_LISTA)!;
+  const n2 = { ...n1, emitidaEm: "2026-11-01", itens: [{ ...n1.itens[0], quantidade: 50, valorUnitario: 6 }] };
+  const varias = juntarVariasNotas([n2, n1]);
+  igual(varias.map((l) => [l.descricao, l.quantidade, l.valorUnitario]), [
+    ["CABO SOLAR 6MM", 150, 6],
+    ["CONECTOR MC4 PAR", 20, 9.9],
+  ], "várias notas: o mesmo produto vira uma linha, com o custo da nota mais nova (01/11)");
+
+  // ---------------------------------------------------------------- saída e contagem
+  confere(MOTIVOS_SAIDA.venda.exigeCliente && MOTIVOS_SAIDA.obra.exigeCliente && !MOTIVOS_SAIDA.perda.exigeCliente, "venda e obra pedem cliente; perda não");
+  confere(ehMotivoSaida("garantia") && !ehMotivoSaida("roubo"), "motivo de saída só da lista");
+  igual(ajustesDaContagem(m({ a: 10, b: 3, c: 0 }), m({ a: 10, b: 5.5 })), [
+    { itemId: "b", diferenca: -2.5 },
+  ], "contagem: só o que difere vira ajuste; contado zero de item sem saldo não lança");
+  igual(ajustesDaContagem(m({ c: 4 }), m({ c: -2 })), [{ itemId: "c", diferenca: 6 }], "contagem corrige saldo negativo");
+
+  // ---------------------------------------------------------------- previsto do kit
+  const doEstoque = [
+    { id: "i-inv", nome: "Inversor Growatt MIN 5000TL-X", codigo: null, modeloEquipamentoId: "m-inv" },
+    { id: "i-mod", nome: "Módulo JA Solar 550W", codigo: null, modeloEquipamentoId: null },
+    { id: "i-mc4", nome: "Conector MC4 (par)", codigo: null, modeloEquipamentoId: null },
+  ];
+  igual(
+    previstoDoKit(
+      {
+        inversor: { id: "m-inv", fabricante: "Growatt", modelo: "MIN 5000TL-X" },
+        inversorQtd: 1,
+        modulo: { id: "m-mod", fabricante: "JA Solar", modelo: "JAM72S30 550" },
+        moduloQtd: 10,
+        equipamentos: "1 inversor Growatt MIN 5000TL-X, 10 módulos JA Solar 550W, 4 conector MC4 / estrutura fibrocimento",
+      },
+      doEstoque,
+    ),
+    [
+      { descricao: "Inversor Growatt MIN 5000TL-X", quantidade: 1, unidade: "un", itemId: "i-inv" },
+      { descricao: "JA Solar JAM72S30 550", quantidade: 10, unidade: "un", itemId: null },
+      { descricao: "Conector MC4 (par)", quantidade: 4, unidade: "un", itemId: "i-mc4" },
+    ],
+    "previsto da instalação: inversor pelo catálogo, módulos, e o que mais o kit escreve com quantidade",
+  );
+  igual(previstoDoKit({ inversor: null, inversorQtd: null, modulo: null, moduloQtd: null, equipamentos: null }, doEstoque), [], "projeto sem kit: nada previsto");
 }

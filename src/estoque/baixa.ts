@@ -38,6 +38,9 @@ interface OsParaBaixa {
   empresaId: string;
   numero: number;
   status: string;
+  /** Para quem foi: o livro guarda, e dá o custo de material por obra. */
+  clienteId?: string | null;
+  projetoId?: string | null;
 }
 
 /**
@@ -79,6 +82,8 @@ export async function sincronizarBaixa(tx: Transacao, os: OsParaBaixa, ator: Ato
       quantidade: String(l.quantidade),
       motivo: l.motivo,
       ordemServicoId: os.id,
+      clienteId: os.clienteId ?? null,
+      projetoId: os.projetoId ?? null,
       observacao:
         l.motivo === "os"
           ? `Usado na OS ${numeroOs(os.numero)}`
@@ -101,6 +106,8 @@ async function osParaMaterial(tx: Transacao, ator: Ator, osId: string) {
       numero: schema.ordemServico.numero,
       status: schema.ordemServico.status,
       responsavelId: schema.ordemServico.responsavelId,
+      clienteId: schema.ordemServico.clienteId,
+      projetoId: schema.ordemServico.projetoId,
     })
     .from(schema.ordemServico)
     .where(and(eq(schema.ordemServico.id, osId), eq(schema.ordemServico.empresaId, ator.empresaId)))
@@ -251,4 +258,31 @@ export function serializarMaterial(m: MaterialDaOs) {
     registradoPor: m.registrador?.nome ?? null,
     registradoEm: m.registradoEm.toISOString(),
   };
+}
+
+/**
+ * "Usar o previsto": registra como usado cada item previsto da OS (o kit) que
+ * ainda não foi registrado. Linha prevista sem item do estoque fica de fora —
+ * quem registra escolhe o item à mão. Devolve quantos entraram.
+ */
+export async function usarPrevisto(ator: Ator, osId: string): Promise<{ registrados: number; semItem: number }> {
+  const [previstos, usados] = await Promise.all([
+    db.query.osMaterialPrevisto.findMany({
+      where: and(eq(schema.osMaterialPrevisto.ordemServicoId, osId), eq(schema.osMaterialPrevisto.empresaId, ator.empresaId)),
+      orderBy: asc(schema.osMaterialPrevisto.ordem),
+    }),
+    db.query.osMaterial.findMany({
+      where: and(eq(schema.osMaterial.ordemServicoId, osId), eq(schema.osMaterial.empresaId, ator.empresaId)),
+      columns: { itemId: true },
+    }),
+  ]);
+  const ja = new Set(usados.map((u) => u.itemId));
+  let registrados = 0;
+  for (const p of previstos) {
+    if (!p.itemId || ja.has(p.itemId)) continue;
+    await registrarMaterial(ator, osId, { itemId: p.itemId, quantidade: Number(p.quantidade), observacao: "Previsto no kit" });
+    ja.add(p.itemId);
+    registrados++;
+  }
+  return { registrados, semItem: previstos.filter((p) => !p.itemId).length };
 }

@@ -48,6 +48,7 @@ const Conta = z.object({
   ligacao: z.enum(["monofasico", "bifasico", "trifasico"]).nullable(),
   mesReferencia: z.string().nullable(),
   historico: z.array(z.object({ mes: z.string(), kwh: z.number() })),
+  consumoDoMes: z.number().nullable().optional(),
   tarifaComImpostos: z.number().nullable(),
   valorTotal: z.number().nullable(),
   observacao: z.string().nullable(),
@@ -80,6 +81,7 @@ const ESQUEMA = {
         properties: { mes: { type: "string", description: "AAAA-MM" }, kwh: { type: "number" } },
       },
     },
+    consumoDoMes: numero("Consumo faturado no mês de referência (kWh): o número em destaque da conta, leitura atual menos a anterior."),
     tarifaComImpostos: numero("Preço por kWh com tributos (R$/kWh), se a conta mostrar."),
     valorTotal: numero("Valor total a pagar (R$)."),
     observacao: texto("O que atrapalhou a leitura, em uma frase."),
@@ -89,12 +91,13 @@ const ESQUEMA = {
 const PEDIDO =
   "Você lê contas de energia elétrica do Brasil e devolve só um JSON com os campos pedidos. " +
   "O histórico de consumo costuma estar num gráfico de barras ou numa tabela com os meses (ex.: OUT/26 512). " +
+  "Cada kWh do histórico vai com o mês escrito junto da sua barra ou linha, sem trocar a ordem; o mês de referência tem de dar o mesmo kWh do consumo do mês. " +
   "Use só o que está escrito na conta: campo que não aparece fica null, e o histórico só com os meses que dá para ler. " +
   "Meses no formato AAAA-MM; kWh e valores como número (ponto decimal). " +
   "classe: residencial, rural, comercial, industrial ou outra. ligacao: monofasico, bifasico ou trifasico.";
 
 /** Para o modo JSON simples (sem esquema), o formato vai escrito no pedido. */
-const PEDIDO_COM_FORMATO = `${PEDIDO}\nFormato: {"legivel": bool, "distribuidora": str|null, "numeroUc": str|null, "titular": str|null, "cidade": str|null, "classe": str|null, "ligacao": str|null, "mesReferencia": "AAAA-MM"|null, "historico": [{"mes": "AAAA-MM", "kwh": num}], "tarifaComImpostos": num|null, "valorTotal": num|null, "observacao": str|null}`;
+const PEDIDO_COM_FORMATO = `${PEDIDO}\nFormato: {"legivel": bool, "distribuidora": str|null, "numeroUc": str|null, "titular": str|null, "cidade": str|null, "classe": str|null, "ligacao": str|null, "mesReferencia": "AAAA-MM"|null, "historico": [{"mes": "AAAA-MM", "kwh": num}], "consumoDoMes": num|null, "tarifaComImpostos": num|null, "valorTotal": num|null, "observacao": str|null}`;
 
 export function leituraDeContaLigada(): boolean {
   return Boolean(process.env.GROQ_API_KEY?.trim());
@@ -122,6 +125,42 @@ export function mesDaConta(t: string): string | null {
 const ano = (a: string) => (a.length === 2 ? 2000 + Number(a) : Number(a));
 const valido = (a: number, mes: number) => (a >= 2000 && a <= 2100 && mes >= 1 && mes <= 12 ? `${a}-${String(mes).padStart(2, "0")}` : null);
 
+const mesCurto = (mes: string) => `${MESES_ABREV[Number(mes.slice(5, 7)) - 1]}/${mes.slice(0, 4)}`;
+
+/**
+ * Confere o histórico com o consumo do mês, que a conta mostra em destaque.
+ *
+ * Lendo o gráfico de barras, o modelo às vezes pareia os valores com os meses
+ * na ordem trocada (o mais novo de um lado, o mais velho do outro). Aí o pico
+ * do verão cai no inverno e o gráfico da proposta sai de cabeça para baixo.
+ * Se o mês de referência não bate e a ordem desvirada bate, desvira; se nada
+ * bate, devolve o histórico como veio e um aviso para conferir.
+ */
+export function conferirHistorico(
+  historico: ContaDeLuzLida["historico"],
+  mesReferencia: string | null,
+  consumoDoMes: number | null,
+): { historico: ContaDeLuzLida["historico"]; aviso: string | null } {
+  const ordenado = [...historico].sort((a, b) => (a.mes < b.mes ? -1 : a.mes > b.mes ? 1 : 0));
+  if (!mesReferencia || consumoDoMes === null || ordenado.length < 3) return { historico: ordenado, aviso: null };
+  const bate = (kwh: number) => Math.abs(kwh - consumoDoMes) <= Math.max(1, consumoDoMes * 0.02);
+  const i = ordenado.findIndex((h) => h.mes === mesReferencia);
+  if (i < 0) {
+    // O mês de referência fora do histórico: entra se for o mais novo.
+    if (mesReferencia > ordenado[ordenado.length - 1].mes) return { historico: [...ordenado, { mes: mesReferencia, kwh: consumoDoMes }], aviso: null };
+    return { historico: ordenado, aviso: `Confira o consumo mês a mês com a conta: ${mesCurto(mesReferencia)} não veio no histórico.` };
+  }
+  if (bate(ordenado[i].kwh)) return { historico: ordenado, aviso: null };
+  const desvirado = ordenado.map((h, j) => ({ mes: h.mes, kwh: ordenado[ordenado.length - 1 - j].kwh }));
+  if (bate(desvirado[i].kwh)) {
+    return { historico: desvirado, aviso: "O histórico veio com os meses na ordem trocada e foi desvirado. Confira o consumo mês a mês com a conta." };
+  }
+  return {
+    historico: ordenado,
+    aviso: `Confira o consumo mês a mês com a conta: o histórico dá ${Math.round(ordenado[i].kwh)} kWh em ${mesCurto(mesReferencia)}, e a conta cobra ${Math.round(consumoDoMes)} kWh.`,
+  };
+}
+
 /** A resposta da Groq (o texto do JSON) vira a conta lida, ou o motivo de não dar. */
 export function contaDaResposta(conteudo: string): { conta: ContaDeLuzLida } | { erro: string } {
   let bruto: unknown;
@@ -134,11 +173,14 @@ export function contaDaResposta(conteudo: string): { conta: ContaDeLuzLida } | {
   if (!lido.success) return { erro: "Não deu para ler a conta. Digite o consumo à mão." };
   const c = lido.data;
   if (!c.legivel) return { erro: c.observacao ? `Não deu para ler a conta: ${c.observacao}` : "A imagem não parece uma conta legível." };
-  const historico: ContaDeLuzLida["historico"] = [];
+  const lidos: ContaDeLuzLida["historico"] = [];
   for (const h of c.historico) {
     const mes = mesDaConta(h.mes);
-    if (mes && Number.isFinite(h.kwh) && h.kwh >= 0 && h.kwh < 1_000_000) historico.push({ mes, kwh: h.kwh });
+    if (mes && Number.isFinite(h.kwh) && h.kwh >= 0 && h.kwh < 1_000_000) lidos.push({ mes, kwh: h.kwh });
   }
+  const mesReferencia = c.mesReferencia ? mesDaConta(c.mesReferencia) : null;
+  const consumoDoMes = c.consumoDoMes !== null && c.consumoDoMes !== undefined && c.consumoDoMes > 0 && c.consumoDoMes < 1_000_000 ? c.consumoDoMes : null;
+  const { historico, aviso } = conferirHistorico(lidos, mesReferencia, consumoDoMes);
   return {
     conta: {
       distribuidora: c.distribuidora,
@@ -147,8 +189,10 @@ export function contaDaResposta(conteudo: string): { conta: ContaDeLuzLida } | {
       cidade: c.cidade,
       classe: c.classe,
       ligacao: c.ligacao,
-      mesReferencia: c.mesReferencia ? mesDaConta(c.mesReferencia) : null,
+      mesReferencia,
       historico,
+      consumoDoMes,
+      aviso,
       tarifaComImpostos: c.tarifaComImpostos !== null && c.tarifaComImpostos > 0 && c.tarifaComImpostos < 10 ? c.tarifaComImpostos : null,
       valorTotal: c.valorTotal,
       observacao: c.observacao,

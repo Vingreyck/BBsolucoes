@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 
 import { datasIsoNoTexto } from "@/datas";
 import { db, schema } from "@/db";
-import { corrigirMaterial, registrarMaterial, removerMaterial } from "@/estoque/baixa";
+import { corrigirMaterial, registrarMaterial, removerMaterial, usarPrevisto } from "@/estoque/baixa";
 import { ErroOs, exigirAtorWeb, exigirGestaoWeb } from "@/os/acesso";
 import { anexar, removerAnexo, type CategoriaAnexo } from "@/os/anexos";
 import {
@@ -422,6 +422,17 @@ export async function removerMaterialAction(osId: string, materialId: string): P
   const m = await tentar(async () => {
     await removerMaterial(ator, osId, materialId);
     return "Material tirado da OS; voltou para o estoque.";
+  });
+  revalidatePath(`/os/${osId}`);
+  redirect(destino(`/os/${osId}`, m) + "#material");
+}
+
+export async function usarPrevistoAction(osId: string): Promise<void> {
+  const ator = await exigirAtorWeb();
+  const m = await tentar(async () => {
+    const r = await usarPrevisto(ator, osId);
+    if (!r.registrados) return r.semItem ? "O previsto que sobrou não está no estoque: registre à mão." : "O previsto já estava registrado.";
+    return `${r.registrados} ${r.registrados === 1 ? "item do previsto registrado" : "itens do previsto registrados"} e descontados do estoque.`;
   });
   revalidatePath(`/os/${osId}`);
   redirect(destino(`/os/${osId}`, m) + "#material");

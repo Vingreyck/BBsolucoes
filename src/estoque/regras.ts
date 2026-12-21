@@ -147,6 +147,8 @@ export interface ItemDaNota {
   valorUnitario: number | null;
   /** `infAdProd`: o texto que a empresa escreve embaixo do item. */
   informacaoAdicional: string | null;
+  /** cEAN / cEANTrib, quando o fornecedor informa (e não é "SEM GTIN"). */
+  ean?: string | null;
 }
 
 export interface NotaLida {
@@ -193,6 +195,7 @@ export function lerXmlDaNota(xml: string): NotaLida | null {
       unidade: normalizarUnidade(valor(prod, "uCom") ?? valor(prod, "uTrib")),
       valorUnitario: Number.isFinite(vUn) ? vUn : null,
       informacaoAdicional: valor(det, "infAdProd"),
+      ean: eanValido(valor(prod, "cEAN")) ?? eanValido(valor(prod, "cEANTrib")),
     });
   }
 
@@ -353,6 +356,7 @@ export function juntarListaEObservacao(
       unidade: i.unidade,
       codigo: i.codigo,
       valorUnitario: i.valorUnitario,
+      ean: i.ean ?? null,
       origem: "lista",
       entra: !resumo,
       motivo: resumo ? "Resumo do kit: os componentes vieram na observação" : null,
@@ -389,6 +393,7 @@ export interface ItemParaSugestao {
   nome: string;
   codigo: string | null;
   modeloEquipamentoId: string | null;
+  ean?: string | null;
 }
 
 export interface ModeloParaSugestao {
@@ -405,7 +410,7 @@ export interface ModeloParaSugestao {
  * e o item do estoque ligado a ele). Na dúvida, nada: quem confere escolhe.
  */
 export function sugerirItem(
-  l: { descricao: string; codigo: string | null },
+  l: { descricao: string; codigo: string | null; ean?: string | null },
   itens: ItemParaSugestao[],
   modelos: ModeloParaSugestao[],
 ): { itemId: string | null; modeloId: string | null } {
@@ -424,7 +429,8 @@ export function sugerirItem(
   const porCodigo = codigo ? itens.find((i) => i.codigo?.trim() === codigo) : undefined;
   const porNome = itens.find((i) => chaveDoNome(i.nome) === chave);
   const porModelo = modeloId ? itens.find((i) => i.modeloEquipamentoId === modeloId) : undefined;
-  const item = porCodigo ?? porNome ?? porModelo ?? parecido(l.descricao, itens) ?? null;
+  const porEan = l.ean ? itens.find((i) => i.ean && i.ean === l.ean) : undefined;
+  const item = porEan ?? porCodigo ?? porNome ?? porModelo ?? parecido(l.descricao, itens) ?? null;
   return { itemId: item?.id ?? null, modeloId: modeloId ?? item?.modeloEquipamentoId ?? null };
 }
 
@@ -510,4 +516,262 @@ export function quantidadeValida(bruta: unknown): number | null {
   if (n === null || !Number.isFinite(n) || n <= 0 || n > 100_000) return null;
   const r = arredondar(n);
   return r > 0 ? r : null;
+}
+
+// ------------------------------------------------------------------ código de barras
+
+/**
+ * O EAN/GTIN válido (8, 12, 13 ou 14 dígitos, com o dígito verificador certo),
+ * só os números. Nulo para "SEM GTIN", vazio ou dígito errado — um código lido
+ * torto não pode virar a chave de um item.
+ */
+export function eanValido(bruto: string | null | undefined): string | null {
+  const d = (bruto ?? "").replace(/\D/g, "");
+  if (![8, 12, 13, 14].includes(d.length) || /^0+$/.test(d)) return null;
+  const corpo = d.slice(0, -1).split("").map(Number).reverse();
+  const soma = corpo.reduce((s, n, i) => s + n * (i % 2 === 0 ? 3 : 1), 0);
+  return (10 - (soma % 10)) % 10 === Number(d[d.length - 1]) ? d : null;
+}
+
+/**
+ * O código lido pelo leitor (ou digitado) acha qual item? Pelo EAN, pelo
+ * código do fornecedor ou pelo nome exato. Nulo se não achar ou se achar mais
+ * de um.
+ */
+export function itemPeloCodigo<T extends { ean?: string | null; codigo: string | null; nome: string }>(
+  lido: string,
+  itens: T[],
+): T | null {
+  const t = lido.trim();
+  if (!t) return null;
+  const ean = eanValido(t);
+  const achados = itens.filter(
+    (i) => (ean && i.ean === ean) || (i.codigo && i.codigo.trim().toUpperCase() === t.toUpperCase()) || chaveDoNome(i.nome) === chaveDoNome(t),
+  );
+  return achados.length === 1 ? achados[0] : null;
+}
+
+// ------------------------------------------------------------------ planilha
+
+export type ColunaDaPlanilha = "nome" | "quantidade" | "unidade" | "custo" | "codigo" | "ean";
+
+/** Os nomes de coluna que cada campo costuma ter nas planilhas de estoque. */
+const CABECALHOS: Record<ColunaDaPlanilha, RegExp> = {
+  nome: /^(nome|descri[cç][aã]o|produto|item|material|mercadoria|equipamento)/,
+  quantidade: /^(qtd|qtde|quant|quantidade|estoque|saldo|em estoque|disponivel|disponível)/,
+  unidade: /^(un|und|unid|unidade|medida|u\.? ?m\.?)$/,
+  custo: /^(custo|pre[cç]o|valor|vl|vlr|pre[cç]o de custo|custo unit|valor unit)/,
+  codigo: /^(c[oó]d|codigo|código|sku|refer[eê]ncia|ref)/,
+  ean: /^(ean|gtin|c[oó]d(igo)?( de)? ?barras|barras)/,
+};
+
+function cabecalho(t: string): ColunaDaPlanilha | null {
+  const s = t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[:*.]/g, " ").replace(/\s+/g, " ").trim();
+  if (!s) return null;
+  // A ordem importa: "código de barras" é EAN antes de ser código.
+  for (const campo of ["ean", "nome", "quantidade", "unidade", "custo", "codigo"] as ColunaDaPlanilha[]) {
+    if (CABECALHOS[campo].test(s)) return campo;
+  }
+  return null;
+}
+
+export interface PlanilhaLida {
+  colunas: Partial<Record<ColunaDaPlanilha, number>>;
+  linhas: LinhaDaEntrada[];
+  /** Linhas com nome e sem quantidade legível (ficam de fora, para conferir). */
+  ignoradas: number;
+}
+
+/**
+ * A planilha de estoque que a loja já usa (XLSX ou CSV, como linhas de texto)
+ * vira linhas de entrada. A linha de títulos é achada sozinha entre as 15
+ * primeiras (a que reconhece nome e quantidade); as colunas, pelos nomes de
+ * costume. Nula se não achar pelo menos o nome do item.
+ */
+export function lerPlanilha(tabela: string[][]): PlanilhaLida | null {
+  let titulos = -1;
+  let colunas: Partial<Record<ColunaDaPlanilha, number>> = {};
+  for (let r = 0; r < Math.min(15, tabela.length); r++) {
+    const achadas: Partial<Record<ColunaDaPlanilha, number>> = {};
+    tabela[r].forEach((c, i) => {
+      const campo = cabecalho(String(c ?? ""));
+      if (campo && achadas[campo] === undefined) achadas[campo] = i;
+    });
+    if (achadas.nome !== undefined && Object.keys(achadas).length >= 2) {
+      titulos = r;
+      colunas = achadas;
+      break;
+    }
+  }
+  if (titulos < 0 || colunas.nome === undefined) return null;
+
+  const linhas: LinhaDaEntrada[] = [];
+  let ignoradas = 0;
+  for (const bruta of tabela.slice(titulos + 1)) {
+    const pega = (c: ColunaDaPlanilha) => (colunas[c] === undefined ? "" : String(bruta[colunas[c]!] ?? "").trim());
+    const nome = pega("nome").replace(/\s+/g, " ");
+    if (!nome || /^(total|subtotal)\b/i.test(nome)) continue;
+    const qtd = colunas.quantidade === undefined ? 0 : numeroBr(pega("quantidade").replace(/[^\d.,-]/g, ""));
+    if (qtd === null || qtd < 0) {
+      ignoradas++;
+      continue;
+    }
+    const custo = numeroBr(pega("custo").replace(/[^\d.,-]/g, ""));
+    linhas.push(
+      linha({
+        descricao: nome.slice(0, 300),
+        quantidade: qtd,
+        unidade: normalizarUnidade(pega("unidade")),
+        codigo: pega("codigo") || null,
+        valorUnitario: custo !== null && custo >= 0 ? custo : null,
+        ean: eanValido(pega("ean")),
+        origem: "planilha",
+      }),
+    );
+  }
+  return { colunas, linhas, ignoradas };
+}
+
+/** CSV com vírgula, ponto e vírgula ou tabulação (o Excel em português usa ";"), com aspas. */
+export function lerCsv(texto: string): string[][] {
+  const t = texto.replace(/^\uFEFF/, "");
+  const primeira = t.split(/\r?\n/, 1)[0] ?? "";
+  const sep = [";", "\t", ","].map((c) => [c, primeira.split(c).length] as const).sort((a, b) => b[1] - a[1])[0][0];
+  const linhas: string[][] = [];
+  let campo = "";
+  let linhaAtual: string[] = [];
+  let aspas = false;
+  for (let i = 0; i < t.length; i++) {
+    const c = t[i];
+    if (aspas) {
+      if (c === '"' && t[i + 1] === '"') {
+        campo += '"';
+        i++;
+      } else if (c === '"') aspas = false;
+      else campo += c;
+    } else if (c === '"') aspas = true;
+    else if (c === sep) {
+      linhaAtual.push(campo);
+      campo = "";
+    } else if (c === "\n" || c === "\r") {
+      if (c === "\r" && t[i + 1] === "\n") i++;
+      linhaAtual.push(campo);
+      linhas.push(linhaAtual);
+      linhaAtual = [];
+      campo = "";
+    } else campo += c;
+  }
+  if (campo || linhaAtual.length) {
+    linhaAtual.push(campo);
+    linhas.push(linhaAtual);
+  }
+  return linhas.filter((l) => l.some((c) => c.trim()));
+}
+
+/**
+ * Várias NF-e de uma vez (as compras antigas, do contador ou da SEFAZ): uma
+ * linha por produto, juntando o que se repete entre as notas (mesmo EAN, mesmo
+ * código ou mesmo nome). Serve para cadastrar os itens com código e custo
+ * (o último); a quantidade real sai da contagem.
+ */
+export function juntarVariasNotas(notas: NotaLida[]): LinhaDaEntrada[] {
+  const saida: LinhaDaEntrada[] = [];
+  const ordenadas = [...notas].sort((a, b) => (a.emitidaEm ?? "").localeCompare(b.emitidaEm ?? ""));
+  for (const n of ordenadas) {
+    for (const l of juntarItensDaNota(n.itens, n.observacao)) {
+      if (!l.entra) continue;
+      const igual = saida.find(
+        (x) => (l.ean && x.ean === l.ean) || (l.codigo && x.codigo === l.codigo && mesmaDescricao(x.descricao, l.descricao)) || chaveDoNome(x.descricao) === chaveDoNome(l.descricao),
+      );
+      if (igual) {
+        igual.quantidade = arredondar(igual.quantidade + l.quantidade);
+        if (l.valorUnitario !== null) igual.valorUnitario = l.valorUnitario;
+        igual.ean ??= l.ean ?? null;
+      } else saida.push({ ...l, origem: "lista" });
+    }
+  }
+  return saida;
+}
+
+// ------------------------------------------------------------------ saída avulsa
+
+export const MOTIVOS_SAIDA = {
+  venda: { rotulo: "Venda no balcão", exigeCliente: true },
+  obra: { rotulo: "Obra / projeto", exigeCliente: true },
+  garantia: { rotulo: "Garantia ou troca", exigeCliente: false },
+  perda: { rotulo: "Avaria ou perda", exigeCliente: false },
+  interno: { rotulo: "Uso interno", exigeCliente: false },
+  outro: { rotulo: "Outro", exigeCliente: false },
+} as const;
+
+export type MotivoSaida = keyof typeof MOTIVOS_SAIDA;
+
+export function ehMotivoSaida(m: unknown): m is MotivoSaida {
+  return typeof m === "string" && m in MOTIVOS_SAIDA;
+}
+
+// ------------------------------------------------------------------ contagem
+
+/**
+ * O que lançar para o saldo de cada item contado virar o número contado. Item
+ * não contado não entra (contar a loja aos poucos não zera o resto).
+ */
+export function ajustesDaContagem(contados: Map<string, number>, saldos: Map<string, number>): { itemId: string; diferenca: number }[] {
+  const saida: { itemId: string; diferenca: number }[] = [];
+  for (const [itemId, contado] of contados) {
+    const diferenca = arredondar(arredondar(contado) - (saldos.get(itemId) ?? 0));
+    if (Math.abs(diferenca) >= 0.0005) saida.push({ itemId, diferenca });
+  }
+  return saida;
+}
+
+// ------------------------------------------------------------------ previsto da OS
+
+export interface PrevistoDoKit {
+  descricao: string;
+  quantidade: number;
+  unidade: string;
+  itemId: string | null;
+}
+
+/**
+ * O material previsto de uma instalação, do kit do projeto: o inversor e os
+ * módulos do catálogo (com as quantidades do projeto) e o que mais estiver
+ * escrito em "Equipamentos" com quantidade ("4 conectores MC4"). Cada linha
+ * aponta para o item do estoque quando dá para saber qual é; o que só repete
+ * o inversor ou o módulo fica de fora.
+ */
+export function previstoDoKit(
+  kit: {
+    inversor: { id: string; fabricante: string; modelo: string } | null;
+    inversorQtd: number | null;
+    modulo: { id: string; fabricante: string; modelo: string } | null;
+    moduloQtd: number | null;
+    equipamentos: string | null;
+  },
+  itens: ItemParaSugestao[],
+): PrevistoDoKit[] {
+  const saida: PrevistoDoKit[] = [];
+  const modelos = [kit.inversor, kit.modulo].filter((m): m is NonNullable<typeof m> => Boolean(m));
+  for (const [m, qtd] of [
+    [kit.inversor, kit.inversorQtd],
+    [kit.modulo, kit.moduloQtd],
+  ] as const) {
+    if (!m) continue;
+    const nome = `${m.fabricante.trim()} ${m.modelo.trim()}`;
+    const item = itens.find((i) => i.modeloEquipamentoId === m.id) ?? null;
+    const sugerido = item ? null : sugerirItem({ descricao: nome, codigo: null }, itens, []);
+    saida.push({ descricao: item?.nome ?? nome, quantidade: qtd && qtd > 0 ? qtd : 1, unidade: "un", itemId: item?.id ?? sugerido?.itemId ?? null });
+  }
+  for (const t of itensDoTexto(kit.equipamentos?.replace(/\s\/\s/g, "; "))) {
+    const chave = chaveDoNome(t.descricao);
+    if (modelos.some((m) => chave.includes(chaveDoNome(m.modelo)))) continue;
+    // O que só repete o inversor ou o módulo que o catálogo já deu.
+    if (kit.inversor && /\b(micro)?inversor/i.test(t.descricao)) continue;
+    if (kit.modulo && /\b(m[oó]dulo|placa|painel)/i.test(t.descricao)) continue;
+    const { itemId } = sugerirItem({ descricao: t.descricao, codigo: null }, itens, []);
+    if (itemId && saida.some((x) => x.itemId === itemId)) continue;
+    saida.push({ descricao: itemId ? itens.find((i) => i.id === itemId)!.nome : t.descricao, quantidade: t.quantidade, unidade: t.unidade, itemId });
+  }
+  return saida;
 }

@@ -1,5 +1,5 @@
 import { and, asc, eq } from "drizzle-orm";
-import { ArrowLeftRight, Package, PackagePlus, PencilLine, Scale, Search, Settings2 } from "lucide-react";
+import { ArrowLeftRight, Package, PackageMinus, PackagePlus, PencilLine, Scale, ScanBarcode, Search, Settings2 } from "lucide-react";
 import Link from "next/link";
 
 import { db, schema } from "@/db";
@@ -91,8 +91,11 @@ export default async function Estoque({
             <Link href="/estoque/movimentos" className="botao secundario">
               <ArrowLeftRight size={15} aria-hidden /> Movimentos
             </Link>
-            <Link href="/estoque/entradas/nova#a-mao" className="botao secundario">
-              <PencilLine size={15} aria-hidden /> Adicionar à mão
+            <Link href="/estoque/contagem" className="botao secundario">
+              <ScanBarcode size={15} aria-hidden /> Contagem
+            </Link>
+            <Link href="/estoque/saida" className="botao secundario">
+              <PackageMinus size={15} aria-hidden /> Saída
             </Link>
             <Link href="/estoque/entradas/nova" className="botao">
               <PackagePlus size={15} aria-hidden /> Nova entrada
@@ -201,7 +204,7 @@ export default async function Estoque({
                           <td>
                             <div className="es-item">
                               <strong>{i.nome}</strong>
-                              {(i.codigo || i.modeloEquipamentoId || i.minimo !== null || i.ultimo) && (
+                              {(i.codigo || i.ean || i.custo !== null || i.modeloEquipamentoId || i.minimo !== null || i.ultimo) && (
                                 <span className="es-item-meta">
                                   {i.ultimo && (
                                     <span>
@@ -211,6 +214,8 @@ export default async function Estoque({
                                     </span>
                                   )}
                                   {i.codigo && <span>cód. {i.codigo}</span>}
+                                  {i.ean && <span>barras {i.ean}</span>}
+                                  {i.custo !== null && <span>custo {i.custo.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</span>}
                                   {i.modeloEquipamentoId && nomeDoModelo.has(i.modeloEquipamentoId) && (
                                     <span>catálogo: {nomeDoModelo.get(i.modeloEquipamentoId)}</span>
                                   )}
@@ -311,6 +316,10 @@ export default async function Estoque({
                                         </option>
                                       ))}
                                     </select>
+                                  </label>
+                                  <label>
+                                    Código de barras (EAN)
+                                    <input name="ean" inputMode="numeric" defaultValue={i.ean ?? ""} placeholder="leia ou digite" maxLength={20} />
                                   </label>
                                   <label className="linha-check">
                                     <input type="checkbox" name="ativo" defaultChecked={i.ativo} /> Na lista (o técnico pode escolher)

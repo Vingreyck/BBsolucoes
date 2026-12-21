@@ -9,7 +9,7 @@ import { lerPlanilhaDePrecos, lerPreco, linhasDoCsv } from "../equipamentos/plan
 import { ehMicroinversor, fasesDoNome, limparModelo, modeloInvalido, nomeDoFabricante, potenciaDoNome } from "../equipamentos/regras";
 import { calcularAssistente, kitAutomatico, lerEstado, novaUc, ucComConta, type ContaDeLuzLida, type ContextoDoCalculo, type EstadoDaProposta } from "./assistente";
 import { calcular } from "./calculo";
-import { contaDaResposta, mesDaConta, paginaDoPdfComoImagem, textoDoPdf } from "./ler-conta";
+import { conferirHistorico, contaDaResposta, mesDaConta, paginaDoPdfComoImagem, textoDoPdf } from "./ler-conta";
 import { avaliarKit, modulosParaPotencia, potenciaNecessariaKwp, sugerirInversores, type InversorCandidato } from "./dimensionamento";
 import { distanciaKm, distribuidoraPorNome, municipio, procurarMunicipios } from "./municipios";
 import { formasDePagamento, parcelaPrice } from "./pagamentos";
@@ -35,6 +35,7 @@ export function estadoDeExemplo(): EstadoDaProposta {
   ];
   e.telhado = "Fibrocimento";
   e.outrosItens = [{ nome: "Estrutura fibrocimento", qtd: 1, precoUnitario: 900 }];
+  e.custoKitManual = 8650;
   return e;
 }
 
@@ -228,7 +229,8 @@ export function testarPropostaCompleta(confere: Confere, igual: Igual): void {
   igual(r.falta.length, 0, `proposta típica: nada falta (${r.falta.join("; ")})`);
   confere(r.tarifas[0].origem === "aneel" && perto(r.tarifas[0].tarifa, (0.27181 + 0.4828) / 0.75), "a tarifa da unidade vem da ANEEL com os impostos");
   confere(r.kwpNecessario !== null && r.kwp > 0 && r.simulacao !== null && r.precoFinal! > 0, "o assistente calcula potência, preço e economia");
-  confere(perto(r.custoKit, 7 * 650 + 3200 + 900), "custo do kit: soma dos preços unitários");
+  igual(r.custoKit, 8650, "custo do kit: o total do distribuidor");
+  igual(calcularAssistente({ ...est, custoKitManual: null }, ctx).custoKit, null, "sem o total do kit não há custo: preço por unidade não conta (só vende kit)");
   const manual = calcularAssistente({ ...est, custoKitManual: 12000 }, ctx);
   igual(manual.custoKit, 12000, "preço do kit digitado vale sobre a soma");
   const comDesconto = calcularAssistente({ ...est, precoFinal: r.preco!.precoSugerido - 500 }, ctx);
@@ -261,6 +263,8 @@ export function testarPropostaCompleta(confere: Confere, igual: Igual): void {
       { mes: "2025-09", kwh: 999 },
       ...[410, 420, 430, 440, 450, 460, 470, 480, 490, 500, 510, 520].map((kwh, i) => ({ mes: `${i < 2 ? 2025 : 2026}-${String(((i + 10) % 12) + 1).padStart(2, "0")}`, kwh })),
     ],
+    consumoDoMes: 520,
+    aviso: null,
     tarifaComImpostos: 1.12,
     valorTotal: 600,
     observacao: null,
@@ -288,10 +292,31 @@ export function testarPropostaCompleta(confere: Confere, igual: Igual): void {
     '```json\n{"legivel": true, "distribuidora": "Energisa", "numeroUc": "12.345-6", "titular": null, "cidade": "Itabaiana", "classe": "residencial", "ligacao": "monofasico", "mesReferencia": "OUT/26", "historico": [{"mes": "OUT/26", "kwh": 512}, {"mes": "SET/26", "kwh": 480}, {"mes": "xx", "kwh": 1}], "tarifaComImpostos": 1.05, "valorTotal": 540.2, "observacao": null}\n```',
   );
   confere(
-    "conta" in respostaGroq && respostaGroq.conta.numeroUc === "123456" && respostaGroq.conta.historico.length === 2 && respostaGroq.conta.historico[0].mes === "2026-10" && respostaGroq.conta.mesReferencia === "2026-10",
+    "conta" in respostaGroq && respostaGroq.conta.numeroUc === "123456" && respostaGroq.conta.historico.length === 2 && respostaGroq.conta.historico[1].mes === "2026-10" && respostaGroq.conta.mesReferencia === "2026-10",
     "resposta da Groq: número só com dígitos, meses no padrão, mês ilegível fora",
   );
   confere("erro" in contaDaResposta('{"legivel": false, "observacao": "foto tremida"}'), "resposta da Groq fora do formato: erro, sem quebrar");
+
+  // O histórico conferido com o consumo do mês (o gráfico que saía de cabeça para baixo).
+  const verao = [640, 600, 560, 480, 420, 380, 370, 400, 450, 500, 540, 590]; // jan..dez: pico no verão
+  const certo = verao.map((kwh, m) => ({ mes: `2026-${String(m + 1).padStart(2, "0")}`, kwh }));
+  const trocado = certo.map((h, j) => ({ mes: h.mes, kwh: certo[certo.length - 1 - j].kwh }));
+  igual(conferirHistorico(certo, "2026-12", 590).aviso, null, "histórico que bate com o consumo do mês fica como veio");
+  const desvirado = conferirHistorico(trocado, "2026-12", 590);
+  confere(
+    desvirado.historico.every((h, j) => h.kwh === certo[j].kwh) && desvirado.aviso !== null,
+    "histórico pareado ao contrário é desvirado: o pico volta para o verão, com aviso",
+  );
+  const naoBate = conferirHistorico(certo, "2026-12", 999);
+  confere(naoBate.historico[11].kwh === 590 && /conta cobra 999 kWh/.test(naoBate.aviso ?? ""), "histórico que não bate de jeito nenhum: fica como veio e avisa para conferir");
+  igual(conferirHistorico(certo.slice(0, 11), "2026-12", 590).historico[11]?.kwh, 590, "mês de referência fora do histórico entra no fim");
+  const lidoInvertido = contaDaResposta(
+    JSON.stringify({
+      legivel: true, distribuidora: "Energisa", numeroUc: "1", titular: null, cidade: null, classe: null, ligacao: null, mesReferencia: "DEZ/26",
+      historico: trocado.map((h) => ({ mes: h.mes, kwh: h.kwh })), consumoDoMes: 590, tarifaComImpostos: null, valorTotal: null, observacao: null,
+    }),
+  );
+  confere("conta" in lidoInvertido && lidoInvertido.conta.historico[0].kwh === 640 && lidoInvertido.conta.aviso !== null, "a leitura da Groq passa pela conferência do histórico");
   confere("erro" in contaDaResposta("não é json"), "resposta da Groq que não é JSON: erro, sem quebrar");
 
   // A área útil que a vistoria mediu entra nos avisos do kit.

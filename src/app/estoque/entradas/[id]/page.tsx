@@ -1,5 +1,5 @@
 import { asc, eq } from "drizzle-orm";
-import { FileText, ListChecks, Receipt, Undo2 } from "lucide-react";
+import { FileText, Info, ListChecks, Receipt, Undo2 } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -14,7 +14,7 @@ import { formatarInstante } from "@/os/relogio";
 
 import { Cabecalho, Cartao, Dados } from "../../../_ui";
 import { descartarEntradaAction, desfazerEntradaAction, lancarEntradaAction } from "../../actions";
-import { LEITURA_ROTULO, ORIGEM_ROTULO, SITUACAO_ENTRADA } from "../rotulos";
+import { LEITURA_ROTULO, MODO_ROTULO, ORIGEM_ROTULO, SITUACAO_ENTRADA } from "../rotulos";
 import { Conferencia } from "./conferencia";
 
 export const dynamic = "force-dynamic";
@@ -42,7 +42,7 @@ export default async function ConferirEntrada({
   const [itens, modelos] = await Promise.all([
     db.query.itemEstoque.findMany({
       where: eq(schema.itemEstoque.empresaId, usuario.empresaId),
-      columns: { id: true, nome: true, unidade: true, ativo: true, codigo: true, modeloEquipamentoId: true },
+      columns: { id: true, nome: true, unidade: true, ativo: true, codigo: true, modeloEquipamentoId: true, ean: true },
       orderBy: asc(schema.itemEstoque.nome),
     }),
     db.query.modeloEquipamento.findMany({
@@ -94,6 +94,14 @@ export default async function ConferirEntrada({
       )}
 
       <div className="pagina-corpo pilha">
+        {rascunho && entrada.modo !== "soma" && (
+          <p className="es-explica">
+            <Info size={16} aria-hidden />
+            <span>
+              <strong>{MODO_ROTULO[entrada.modo]?.titulo}.</strong> {MODO_ROTULO[entrada.modo]?.explica}
+            </span>
+          </p>
+        )}
 
         {rascunho ? (
           <Cartao
@@ -110,6 +118,7 @@ export default async function ConferirEntrada({
               modelos={modelos.map((m) => ({ id: m.id, nome: `${m.fabricante} ${m.modelo}` }))}
               cabecalho={{ numero: entrada.numero, fornecedor: entrada.fornecedor, emitidaEm: entrada.emitidaEm }}
               lancar={lancarEntradaAction.bind(null, entrada.id)}
+              modo={entrada.modo}
               descartar={descartarEntradaAction.bind(null, entrada.id)}
             />
           </Cartao>

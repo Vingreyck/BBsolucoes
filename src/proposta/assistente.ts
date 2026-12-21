@@ -304,17 +304,13 @@ export function kwpDoKit(e: Pick<EstadoDaProposta, "modulo">): number {
   return e.modulo ? (e.modulo.potenciaW * e.modulo.qtd) / 1000 : 0;
 }
 
-/** Custo do kit: o total digitado, senão a soma dos preços unitários. Nulo sem nenhum preço. */
-export function custoDoKit(e: Pick<EstadoDaProposta, "custoKitManual" | "modulo" | "inversores" | "outrosItens">): number | null {
-  if (e.custoKitManual !== null) return e.custoKitManual;
-  const linhas = [
-    ...(e.modulo ? [e.modulo] : []),
-    ...e.inversores,
-    ...e.outrosItens.map((o) => ({ qtd: o.qtd, precoUnitario: o.precoUnitario })),
-  ];
-  const comPreco = linhas.filter((l) => l.precoUnitario !== null && l.precoUnitario !== undefined);
-  if (!comPreco.length) return null;
-  return comPreco.reduce((s, l) => s + (l.precoUnitario ?? 0) * l.qtd, 0);
+/**
+ * Custo do kit: o total que o distribuidor cobra pelo kit fechado. A empresa
+ * compra e vende só o kit, nunca módulo ou inversor avulso, então não há soma
+ * de preço por unidade. Nulo enquanto o total não for digitado.
+ */
+export function custoDoKit(e: Pick<EstadoDaProposta, "custoKitManual">): number | null {
+  return e.custoKitManual;
 }
 
 export interface ResultadoDoAssistente {
@@ -438,7 +434,7 @@ export function calcularAssistente(e: EstadoDaProposta, ctx: ContextoDoCalculo):
   if (!e.modulo || !(e.modulo.qtd > 0)) falta.push("o módulo e a quantidade");
   if (!e.inversores.some((i) => i.qtd > 0)) falta.push("o inversor (ou os microinversores)");
   if (avisosDoKit.some((a) => a.nivel === "erro") && e.modulo && e.inversores.length) falta.push("acertar o kit (veja os avisos da etapa Kit)");
-  if (!precoFinal) falta.push("o preço (o custo do kit, na etapa Custos)");
+  if (!precoFinal) falta.push("o preço: digite quanto o distribuidor cobra pelo conjunto");
 
   return {
     irradiacao,
@@ -509,6 +505,10 @@ export interface ContaDeLuzLida {
   /** AAAA-MM */
   mesReferencia: string | null;
   historico: { mes: string; kwh: number }[];
+  /** O consumo faturado no mês de referência (o número em destaque da conta). */
+  consumoDoMes: number | null;
+  /** Quando o histórico não bateu com o consumo do mês: o que conferir. */
+  aviso: string | null;
   tarifaComImpostos: number | null;
   valorTotal: number | null;
   observacao: string | null;

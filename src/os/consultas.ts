@@ -16,7 +16,7 @@ import {
 } from "drizzle-orm";
 
 import { ehUuid } from "@/app-movel/http";
-import { PAPEIS_APP } from "@/app-movel/permissoes";
+import { PAPEIS_OS } from "@/app-movel/permissoes";
 import { db, schema } from "@/db";
 
 import { ErroOs, podeVer, type Ator } from "./acesso";
@@ -292,7 +292,7 @@ export async function quemUsaOApp(empresaId: string) {
       eq(schema.usuario.ativo, true),
       isNotNull(schema.usuario.aprovadoEm),
       isNotNull(schema.usuario.cpf),
-      inArray(schema.usuario.papel, [...PAPEIS_APP]),
+      inArray(schema.usuario.papel, [...PAPEIS_OS]),
     ),
     columns: { id: true, nome: true, papel: true },
   });

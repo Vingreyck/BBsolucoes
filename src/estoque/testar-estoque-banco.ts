@@ -9,8 +9,19 @@ import { ErroOs, type Ator } from "@/os/acesso";
 import { criarOs, executarAcao } from "@/os/fluxo";
 import { garantirModelos } from "@/os/modelos";
 
-import { corrigirMaterial, registrarMaterial, removerMaterial } from "./baixa";
-import { ajustarSaldo, desfazerEntrada, ErroEstoque, lancarAMao, lancarEntrada, movimentos } from "./estoque";
+import { corrigirMaterial, registrarMaterial, removerMaterial, usarPrevisto } from "./baixa";
+import {
+  ajustarSaldo,
+  desfazerEntrada,
+  desfazerSaida,
+  ErroEstoque,
+  gravarEan,
+  lancarAMao,
+  lancarContagem,
+  lancarEntrada,
+  lancarSaida,
+  movimentos,
+} from "./estoque";
 import { lerDocumentoDeEntrada } from "./ler-documento";
 import { CHAVE, XML_KIT } from "./testar-estoque";
 
@@ -198,14 +209,127 @@ async function main() {
     const motivos = new Set(livro.map((x) => x.motivo));
     confere(["entrada", "os", "estorno"].every((m) => motivos.has(m)), "o histórico guarda entrada, saída e estorno", [...motivos]);
     confere(livro.some((x) => x.ordemServico?.id === os.id && x.origem === "app"), "a saída diz a OS e que veio do app");
+    confere(livro.some((x) => x.ordemServico?.id === os.id && x.cliente?.id === cliente.id), "a baixa pela OS guarda o cliente (custo por obra)");
+
+    // ------------------------------------------------------------ rodada 3: carga inicial
+    console.log("\nCarga inicial (planilha e notas antigas)");
+    const nova = (modo: "define" | "cadastro", linhas: Parameters<typeof lancarEntrada>[3]) =>
+      db
+        .insert(schema.entradaEstoque)
+        .values({ empresaId: empresa.id, leitura: "planilha", modo, itensLidos: [], criadoPor: adm.id })
+        .returning({ id: schema.entradaEstoque.id })
+        .then(([e]) => lancarEntrada(quem, e.id, { numero: null, fornecedor: null, emitidaEm: null }, linhas).then((r) => ({ ...r, id: e.id })));
+    const linha = (descricao: string, quantidade: unknown, extra: Partial<Parameters<typeof lancarEntrada>[3][number]> = {}) => ({
+      entra: true, descricao, quantidade, unidade: "un", itemId: null, modeloId: null, codigo: null, valorUnitario: null, origem: "planilha" as const, ...extra,
+    });
+    const antes = await saldo(modulo!.id);
+    const cad = await nova("cadastro", [linha("Disjuntor bipolar 40A", "999", { valorUnitario: 32.5, ean: "7891234567895", codigo: "DJ40" })]);
+    const disj = await itemPeloNome(empresa.id, "Disjuntor");
+    confere(cad.modo === "cadastro" && disj && (await saldo(disj.id)) === 0, "notas antigas (cadastro): o item nasce sem mexer no saldo");
+    confere(disj?.ean === "7891234567895" && Number(disj?.custo) === 32.5 && disj?.codigo === "DJ40", "e com código de barras, custo e código");
+    const def = await nova("define", [
+      linha("Módulo JA Solar 550W", "40", { itemId: modulo!.id }),
+      linha("Disjuntor bipolar 40A", "0", { itemId: disj!.id }),
+      linha("Grampo final", "12"),
+    ]);
+    const grampo = await itemPeloNome(empresa.id, "Grampo final");
+    confere(def.modo === "define" && (await saldo(modulo!.id)) === 40 && antes !== 40, `planilha "o que tem hoje": o saldo do módulo vira 40 (era ${antes})`);
+    confere(grampo && (await saldo(grampo.id)) === 12, "item novo da planilha nasce com o saldo dela");
+    confere((await saldo(disj!.id)) === 0, "quantidade zero na planilha é aceita (não tem na loja)");
+    await desfazerEntrada(quem, def.id);
+    confere((await saldo(modulo!.id)) === antes, "desfazer a carga volta o saldo de antes");
+
+    // ------------------------------------------------------------ rodada 3: saída avulsa
+    console.log("\nSaída avulsa");
+    await recusa(lancarSaida(quem, { motivo: "venda", clienteId: null, projetoId: null, observacao: null, linhas: [{ itemId: cabo!.id, quantidade: 5 }] }), "venda sem cliente é recusada");
+    await recusa(lancarSaida(quem, { motivo: "roubo", clienteId: null, projetoId: null, observacao: null, linhas: [{ itemId: cabo!.id, quantidade: 5 }] }), "motivo fora da lista é recusado");
+    const caboAntes = await saldo(cabo!.id);
+    const venda = await lancarSaida(quem, {
+      motivo: "venda",
+      clienteId: cliente.id,
+      projetoId: null,
+      observacao: "Balcão",
+      linhas: [
+        { itemId: cabo!.id, quantidade: "10,5" },
+        { itemId: grampo!.id, quantidade: 2 },
+      ],
+    });
+    confere(venda.itens === 2 && (await saldo(cabo!.id)) === caboAntes - 10.5 && (await saldo(grampo!.id)) === -2, "venda: os dois itens saem do estoque (o grampo voltou a zero quando a carga foi desfeita)");
+    const daVenda = await movimentos(empresa.id, { clienteId: cliente.id });
+    confere(daVenda.some((x) => x.motivo === "saida" && x.saida?.motivo === "venda" && x.cliente?.id === cliente.id), "o histórico mostra a saída com o cliente");
+    await lancarSaida(quem, { motivo: "perda", clienteId: null, projetoId: null, observacao: null, linhas: [{ itemId: grampo!.id, quantidade: 15 }] });
+    confere((await saldo(grampo!.id)) === -17, "perda sem cliente é aceita e o saldo pode ficar negativo");
+    await desfazerSaida(quem, venda.saidaId);
+    confere((await saldo(cabo!.id)) === caboAntes && (await saldo(grampo!.id)) === -15, "desfazer a venda devolve os dois itens");
+    await recusa(desfazerSaida(quem, venda.saidaId), "não desfaz a mesma saída duas vezes");
+
+    // ------------------------------------------------------------ rodada 3: contagem
+    console.log("\nContagem de inventário");
+    const idContagem = crypto.randomUUID();
+    const c1 = await lancarContagem(quem, {
+      origem: "app",
+      idCliente: idContagem,
+      linhas: [
+        { itemId: grampo!.id, contado: 8, ean: "7896543210982" },
+        { itemId: grampo!.id, contado: "2" },
+        { itemId: cabo!.id, contado: caboAntes },
+      ],
+    });
+    confere(c1.itens === 2 && c1.ajustes === 1 && (await saldo(grampo!.id)) === 10, "o mesmo item contado em dois lugares soma (8 + 2); o que confere não lança");
+    const g2 = await itemPeloNome(empresa.id, "Grampo final");
+    confere(g2?.ean === "7896543210982", "o código lido na contagem fica gravado no item");
+    const c2 = await lancarContagem(quem, { origem: "app", idCliente: idContagem, linhas: [{ itemId: grampo!.id, contado: 99 }] });
+    confere(c2.repetida && (await saldo(grampo!.id)) === 10, "reenvio da fila (mesmo idCliente) não lança de novo");
+    await recusa(gravarEan(quem, cabo!.id, "7896543210982"), "o mesmo código de barras não vai para dois itens");
+    await recusa(lancarContagem(quem, { origem: "web", linhas: [] }), "contagem vazia é recusada");
+
+    // ------------------------------------------------------------ rodada 3: previsto da instalação
+    console.log("\nMaterial previsto (kit do projeto)");
+    const [etapa] = await db
+      .insert(schema.etapa)
+      .values({ empresaId: empresa.id, slug: "execucao", nome: "Execução", ordem: 1 })
+      .returning({ id: schema.etapa.id });
+    const [modInv] = await db
+      .insert(schema.modeloEquipamento)
+      .values({ empresaId: empresa.id, tipo: "inversor", fabricante: "Growatt", modelo: "MIN 5000TL-X" })
+      .returning({ id: schema.modeloEquipamento.id });
+    await db.update(schema.itemEstoque).set({ modeloEquipamentoId: modInv.id }).where(eq(schema.itemEstoque.id, inversor!.id));
+    const [projeto] = await db
+      .insert(schema.projeto)
+      .values({
+        empresaId: empresa.id,
+        clienteId: cliente.id,
+        titulo: "Usina 5 kWp",
+        etapaId: etapa.id,
+        inversorModeloId: modInv.id,
+        inversorQtd: 1,
+        equipamentos: "1 inversor Growatt MIN 5000TL-X, 10 módulos JA Solar 550W, 4 conector MC4 / estrutura fibrocimento",
+      })
+      .returning({ id: schema.projeto.id });
+    const inst = await criarOs(gestao, { clienteId: cliente.id, projetoId: projeto.id, tipo: "instalacao", prioridade: "normal", descricao: "Instalação teste", responsavelId: tecnico.id });
+    const prev = await db.query.osMaterialPrevisto.findMany({ where: eq(schema.osMaterialPrevisto.ordemServicoId, inst.id) });
+    confere(prev.length === 3 && prev.some((p) => p.itemId === inversor!.id && Number(p.quantidade) === 1) && prev.some((p) => p.itemId === modulo!.id && Number(p.quantidade) === 10), "a instalação nasce com o kit previsto (inversor, 10 módulos, conectores)", prev.map((p) => [p.descricao, p.quantidade]));
+    confere((await saldo(modulo!.id)) === antes, "o previsto não mexe no saldo");
+    const doApp = await ordemDoUsuario(usuarioApp, inst.id);
+    confere(doApp?.materiaisPrevistos.length === 3 && doApp.materiaisPrevistos.some((p) => p.itemId === inversor!.id), "o app recebe o previsto na OS");
+    await executarAcao(gestao, inst.id, { tipo: "agendar", agendadaPara: new Date(Date.now() + 86_400_000) });
+    confere((await db.query.osMaterialPrevisto.findMany({ where: eq(schema.osMaterialPrevisto.ordemServicoId, inst.id) })).length === 3, "agendar não duplica o previsto");
+    const usou = await usarPrevisto(tec, inst.id);
+    confere(usou.registrados === 3 && (await saldo(modulo!.id)) === antes - 10 && (await saldo(inversor!.id)) === 3, "“usar o previsto” registra o que tem item e desconta", usou);
+    const porObra = await movimentos(empresa.id, { clienteId: cliente.id });
+    confere(porObra.some((x) => x.ordemServico?.id === inst.id && x.projeto?.id === projeto.id), "a baixa da instalação fica ligada à obra (projeto)");
   } finally {
     // Apaga na ordem das ligações: livro e material antes dos itens.
     await db.delete(schema.movimentoEstoque).where(eq(schema.movimentoEstoque.empresaId, empresa.id));
     await db.delete(schema.osMaterial).where(eq(schema.osMaterial.empresaId, empresa.id));
     await db.delete(schema.entradaEstoque).where(eq(schema.entradaEstoque.empresaId, empresa.id));
+    await db.delete(schema.saidaEstoque).where(eq(schema.saidaEstoque.empresaId, empresa.id));
+    await db.delete(schema.contagemEstoque).where(eq(schema.contagemEstoque.empresaId, empresa.id));
+    await db.delete(schema.osMaterialPrevisto).where(eq(schema.osMaterialPrevisto.empresaId, empresa.id));
     await db.delete(schema.itemEstoque).where(eq(schema.itemEstoque.empresaId, empresa.id));
     const ordens = await db.query.ordemServico.findMany({ where: eq(schema.ordemServico.empresaId, empresa.id), columns: { id: true } });
     if (ordens.length) await db.delete(schema.ordemServico).where(inArray(schema.ordemServico.id, ordens.map((o) => o.id)));
+    await db.delete(schema.projeto).where(eq(schema.projeto.empresaId, empresa.id));
     await db.delete(schema.empresa).where(and(eq(schema.empresa.id, empresa.id)));
     console.log("\nDados de teste apagados.");
   }

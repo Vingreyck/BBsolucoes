@@ -22,13 +22,21 @@ let proxima = 1;
 
 type Clicado = "lancar" | "descartar" | null;
 
-function Lancar({ total, clicado, marcar }: { total: number; clicado: Clicado; marcar: () => void }) {
+function Lancar({ total, clicado, marcar, modo }: { total: number; clicado: Clicado; marcar: () => void; modo: string }) {
   const { pending } = useFormStatus();
   const lancando = pending && clicado === "lancar";
   return (
     <button type="submit" className="botao" disabled={pending || total === 0} onClick={marcar}>
       {lancando ? <span className="pc-girando" aria-hidden /> : <CheckCircle2 size={15} aria-hidden />}
-      {lancando ? "Lançando…" : total === 1 ? "Lançar 1 item no estoque" : `Lançar ${total} itens no estoque`}
+      {lancando
+        ? "Lançando…"
+        : modo === "cadastro"
+          ? `Cadastrar ${total === 1 ? "1 item" : `${total} itens`}`
+          : modo === "define"
+            ? `Ajustar o saldo de ${total === 1 ? "1 item" : `${total} itens`}`
+            : total === 1
+              ? "Lançar 1 item no estoque"
+              : `Lançar ${total} itens no estoque`}
     </button>
   );
 }
@@ -65,6 +73,7 @@ export function Conferencia({
   modelos,
   cabecalho,
   lancar,
+  modo = "soma",
   descartar,
 }: {
   linhasLidas: LinhaDaEntrada[];
@@ -72,6 +81,8 @@ export function Conferencia({
   modelos: { id: string; nome: string }[];
   cabecalho: { numero: string | null; fornecedor: string | null; emitidaEm: string | null };
   lancar: (form: FormData) => Promise<void>;
+  /** soma | define | cadastro: muda o que o botão diz e o que a quantidade significa. */
+  modo?: string;
   descartar: () => Promise<void>;
 }) {
   const nomeDoItem = new Map(itens.map((i) => [i.id, i]));
@@ -121,7 +132,8 @@ export function Conferencia({
           <strong>{validas.length}</strong> {validas.length === 1 ? "linha" : "linhas"}
         </span>
         <span className="es-chip ok">
-          <strong>{entram.length}</strong> {entram.length === 1 ? "entra" : "entram"} no estoque
+          <strong>{entram.length}</strong> {modo === "cadastro" ? (entram.length === 1 ? "vai para o cadastro" : "vão para o cadastro") : entram.length === 1 ? "entra" : "entram"}
+          {modo === "cadastro" ? "" : modo === "define" ? " (saldo = planilha)" : " no estoque"}
         </span>
         {fora > 0 && (
           <span className="es-chip atencao">
@@ -192,6 +204,7 @@ export function Conferencia({
                     <input type="hidden" name={`origem_${n}`} value={l.origem} />
                     <input type="hidden" name={`codigo_${n}`} value={l.codigo ?? ""} />
                     <input type="hidden" name={`valor_${n}`} value={l.valorUnitario ?? ""} />
+                    <input type="hidden" name={`ean_${n}`} value={l.ean ?? ""} />
                   </td>
                   <td>
                     <input
@@ -300,12 +313,13 @@ export function Conferencia({
 
       <div className="es-barra-fixa">
         <p>
-          <strong>{entram.length}</strong> de {validas.length} {validas.length === 1 ? "linha entra" : "linhas entram"} no saldo
+          <strong>{entram.length}</strong> de {validas.length} {validas.length === 1 ? "linha" : "linhas"}
+          {modo === "cadastro" ? " vão para o cadastro (o saldo não muda)" : modo === "define" ? " definem o saldo" : " entram no saldo"}
           {novos > 0 ? ` · ${novos} ${novos === 1 ? "item novo" : "itens novos"}` : ""}.
         </p>
         <div className="es-barra-botoes">
           <Descartar acao={descartar} clicado={clicado} marcar={() => setClicado("descartar")} />
-          <Lancar total={entram.length} clicado={clicado} marcar={() => setClicado("lancar")} />
+          <Lancar total={entram.length} clicado={clicado} marcar={() => setClicado("lancar")} modo={modo} />
         </div>
       </div>
     </form>

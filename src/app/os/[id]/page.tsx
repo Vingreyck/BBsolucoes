@@ -32,6 +32,7 @@ import { notFound } from "next/navigation";
 
 import { datasIsoNoTexto } from "@/datas";
 import { materiaisDasOs } from "@/estoque/baixa";
+import { previstosDasOs } from "@/estoque/previsto";
 import { itensComSaldo } from "@/estoque/estoque";
 import { quantidadeLegivel } from "@/estoque/regras";
 import { ErroOs, exigirAtorWeb, podeExecutar } from "@/os/acesso";
@@ -65,6 +66,7 @@ import {
   anexarAction,
   comentarOsAction,
   corrigirMaterialAction,
+  usarPrevistoAction,
   registrarMaterialAction,
   removerMaterialAction,
   removerAnexoAction,
@@ -111,12 +113,13 @@ export default async function DetalheOs({
     throw e;
   }
 
-  const [comentarios, daApp, materiais, estoque] = await Promise.all([
+  const [comentarios, daApp, materiais, estoque, previstos] = await Promise.all([
     comentariosDaOs(ator.empresaId, os.id),
     // Quem pode voltar na visita de volta também precisa da lista, mesmo sem ser gestão.
     ator.gestao || os.checklist.some((i) => i.agendar) ? quemUsaOApp(ator.empresaId) : Promise.resolve([]),
     materiaisDasOs(ator.empresaId, [os.id]),
     itensComSaldo(ator.empresaId),
+    previstosDasOs(ator.empresaId, [os.id]),
   ]);
   // Quem já responde pela OS continua na lista, mesmo que a conta tenha mudado de papel.
   const pessoas: { id: string; nome: string; papel: string; usaApp: boolean }[] = [...daApp];
@@ -789,8 +792,41 @@ export default async function DetalheOs({
             titulo="Material usado"
             icone={<Package size={16} />}
             contador={materiais.length || undefined}
-            ajuda="Cada material ou equipamento registrado aqui (ou no app) sai do estoque na hora. Corrigir a quantidade ou tirar o item devolve a diferença; cancelar a OS devolve tudo."
+            ajuda="Cada material ou equipamento registrado aqui (ou no app) sai do estoque na hora. Corrigir a quantidade ou tirar o item devolve a diferença; cancelar a OS devolve tudo. O previsto (o kit do projeto, na instalação) não desconta nada até ser registrado."
           >
+            {previstos.length > 0 && (
+              <div className="es-previsto">
+                <div className="es-previsto-topo">
+                  <strong>Previsto no kit</strong>
+                  {podeMaterial && previstos.some((p) => p.itemId && !materiais.some((m) => m.itemId === p.itemId)) && (
+                    <form action={usarPrevistoAction.bind(null, os.id)}>
+                      <button type="submit" className="botao secundario">
+                        <Check size={14} aria-hidden /> Usar o previsto
+                      </button>
+                    </form>
+                  )}
+                </div>
+                <ul className="es-previsto-lista">
+                  {previstos.map((p) => {
+                    const usado = p.itemId ? materiais.find((m) => m.itemId === p.itemId) : undefined;
+                    return (
+                      <li key={p.id} className={usado ? "feito" : ""}>
+                        <span>
+                          {quantidadeLegivel(p.quantidade)} {p.item?.unidade ?? p.unidade} · {p.item?.nome ?? p.descricao}
+                        </span>
+                        <small>
+                          {usado
+                            ? `registrado: ${quantidadeLegivel(usado.quantidade)}`
+                            : p.itemId
+                              ? "ainda não registrado"
+                              : "não está no estoque"}
+                        </small>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
             {materiais.length === 0 ? (
               <p className="nota">
                 {os.status === "cancelada"

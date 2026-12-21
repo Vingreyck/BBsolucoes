@@ -1,4 +1,5 @@
-import { Check, PencilLine, ScanLine } from "lucide-react";
+import { Check, FileSpreadsheet, Files, PencilLine, ScanBarcode, ScanLine, Store } from "lucide-react";
+import Link from "next/link";
 
 import { driveConfigurado } from "@/documentos/drive";
 import { exigirEstoque } from "@/estoque/acesso";
@@ -8,6 +9,7 @@ import { leituraLigada } from "@/estoque/ler-documento";
 import { Cabecalho } from "../../../_ui";
 import { AdicionarAMao } from "../../a-mao";
 import { EnvioDeDocumentos } from "../../envio";
+import { importarNotasAction, importarPlanilhaAction } from "../../actions";
 
 export const dynamic = "force-dynamic";
 
@@ -91,6 +93,69 @@ export default async function NovaEntrada({ searchParams }: { searchParams: Prom
             <AdicionarAMao itens={itens.map((i) => ({ nome: i.nome, unidade: i.unidade, saldo: i.saldo }))} />
           </section>
         </div>
+
+        <section className="es-caminho" id="carga" aria-labelledby="carga-titulo">
+          <header className="es-caminho-topo">
+            <span className="es-caminho-icone" aria-hidden>
+              <Store size={19} />
+            </span>
+            <div>
+              <h2 id="carga-titulo">Carga inicial: o que já está na loja</h2>
+              <p>
+                Para começar o estoque com o que a loja já tem, sem digitar item por item. Os três caminhos se completam: as notas
+                antigas cadastram os itens com código e custo, e a contagem (ou a planilha) dá a quantidade de verdade.
+              </p>
+            </div>
+          </header>
+          <div className="es-carga-grade">
+            <form action={importarPlanilhaAction} className="es-carga">
+              <h3>
+                <FileSpreadsheet size={16} aria-hidden /> A planilha que vocês já usam
+              </h3>
+              <p className="nota">Excel (.xlsx) ou .csv. As colunas são reconhecidas pelo título: produto, quantidade, unidade, custo, código, código de barras.</p>
+              <input className="es-campo" type="file" name="planilha" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" required />
+              <fieldset className="es-opcoes">
+                <legend>As quantidades da planilha são</legend>
+                <label>
+                  <input type="radio" name="modo" value="define" defaultChecked /> o que tem hoje na loja <small>(o saldo passa a ser esse número)</small>
+                </label>
+                <label>
+                  <input type="radio" name="modo" value="soma" /> uma compra que chegou <small>(soma no saldo)</small>
+                </label>
+              </fieldset>
+              <button type="submit" className="botao secundario">
+                <FileSpreadsheet size={15} aria-hidden /> Ler a planilha
+              </button>
+            </form>
+
+            <form action={importarNotasAction} className="es-carga">
+              <h3>
+                <Files size={16} aria-hidden /> Várias NF-e de uma vez
+              </h3>
+              <p className="nota">
+                Os XML das compras antigas (o contador ou o portal da SEFAZ fornecem). Cadastra os itens com código, código de barras e o
+                último custo; <strong>não mexe no saldo</strong>, para não somar o que já foi usado.
+              </p>
+              <input className="es-campo" type="file" name="notas" accept=".xml,text/xml,application/xml" multiple required />
+              <button type="submit" className="botao secundario">
+                <Files size={15} aria-hidden /> Ler as notas
+              </button>
+            </form>
+
+            <div className="es-carga">
+              <h3>
+                <ScanBarcode size={16} aria-hidden /> Contar a loja
+              </h3>
+              <p className="nota">
+                Passe pela loja com o leitor de código de barras (ou digitando) e lance o que tem. A diferença vira ajuste. Também dá
+                para contar pelo app, com a câmera do celular.
+              </p>
+              <Link href="/estoque/contagem" className="botao secundario">
+                <ScanBarcode size={15} aria-hidden /> Abrir a contagem
+              </Link>
+            </div>
+          </div>
+        </section>
       </div>
     </main>
   );

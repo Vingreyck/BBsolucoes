@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gte, notInArray, or, type SQL } from "drizzle-orm";
 import type { UsuarioApp } from "@/auth/sessao-app";
 import { db, schema } from "@/db";
 import { materiaisDasOs, serializarMaterial, type MaterialDaOs } from "@/estoque/baixa";
+import { previstosDasOs, serializarPrevisto, type PrevistoDaOs } from "@/estoque/previsto";
 import { ordemServico as osTable } from "@/db/schema";
 import { detalheDoEvento } from "@/os/formatar";
 import { notasDasOs } from "@/os/notas";
@@ -135,7 +136,13 @@ type Nota = Awaited<ReturnType<typeof notasDasOs>>[number];
  * escritório reagendou "a pedido do cliente" e que "o portão é pelo lado da
  * padaria" tanto quanto o endereço.
  */
-export function serializarOrdem(o: OsCompleta, modelo?: RegraDoModelo, notas: Nota[] = [], materiais: MaterialDaOs[] = []) {
+export function serializarOrdem(
+  o: OsCompleta,
+  modelo?: RegraDoModelo,
+  notas: Nota[] = [],
+  materiais: MaterialDaOs[] = [],
+  previstos: PrevistoDaOs[] = [],
+) {
   return {
     id: o.id,
     numero: o.numero,
@@ -228,6 +235,12 @@ export function serializarOrdem(o: OsCompleta, modelo?: RegraDoModelo, notas: No
      * ignora (ignoreUnknownKeys).
      */
     materiais: materiais.map(serializarMaterial),
+    /**
+     * O material previsto (rodada 3, migração 0033): na instalação, o kit do
+     * projeto. Não desconta nada; o app mostra no passo "Materiais" para o
+     * técnico confirmar, e o que ele confirma vai para `materiais`.
+     */
+    materiaisPrevistos: previstos.map(serializarPrevisto),
   };
 }
 
@@ -239,9 +252,9 @@ function porOs(notas: Nota[]): Map<string, Nota[]> {
   return mapa;
 }
 
-function materiaisPorOs(materiais: MaterialDaOs[]): Map<string, MaterialDaOs[]> {
-  const mapa = new Map<string, MaterialDaOs[]>();
-  for (const m of materiais) mapa.set(m.ordemServicoId, [...(mapa.get(m.ordemServicoId) ?? []), m]);
+function agruparPorOs<T extends { ordemServicoId: string }>(lista: T[]): Map<string, T[]> {
+  const mapa = new Map<string, T[]>();
+  for (const m of lista) mapa.set(m.ordemServicoId, [...(mapa.get(m.ordemServicoId) ?? []), m]);
   return mapa;
 }
 
@@ -251,10 +264,15 @@ export async function ordensDoUsuario(usuario: UsuarioApp): Promise<OrdemApp[]> 
     modelosDa(usuario.empresaId),
   ]);
   const ids = ordens.map((o) => o.id);
-  const [notasLidas, materiaisLidos] = await Promise.all([notasDasOs(usuario.empresaId, ids), materiaisDasOs(usuario.empresaId, ids)]);
+  const [notasLidas, materiaisLidos, previstosLidos] = await Promise.all([
+    notasDasOs(usuario.empresaId, ids),
+    materiaisDasOs(usuario.empresaId, ids),
+    previstosDasOs(usuario.empresaId, ids),
+  ]);
   const notas = porOs(notasLidas);
-  const materiais = materiaisPorOs(materiaisLidos);
-  return ordens.map((o) => serializarOrdem(o, modelos.get(o.tipo), notas.get(o.id), materiais.get(o.id)));
+  const materiais = agruparPorOs(materiaisLidos);
+  const previstos = agruparPorOs(previstosLidos);
+  return ordens.map((o) => serializarOrdem(o, modelos.get(o.tipo), notas.get(o.id), materiais.get(o.id), previstos.get(o.id)));
 }
 
 /** Uma OS, só se estiver no escopo de quem pede — senão, como se não existisse. */
@@ -267,9 +285,10 @@ export async function ordemDoUsuario(
     modelosDa(usuario.empresaId),
   ]);
   if (!ordem) return null;
-  const [notas, materiais] = await Promise.all([
+  const [notas, materiais, previstos] = await Promise.all([
     notasDasOs(usuario.empresaId, [ordem.id]),
     materiaisDasOs(usuario.empresaId, [ordem.id]),
+    previstosDasOs(usuario.empresaId, [ordem.id]),
   ]);
-  return serializarOrdem(ordem, modelos.get(ordem.tipo), notas, materiais);
+  return serializarOrdem(ordem, modelos.get(ordem.tipo), notas, materiais, previstos);
 }

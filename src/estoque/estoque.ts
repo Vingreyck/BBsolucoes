@@ -1,11 +1,21 @@
-import { and, asc, desc, eq, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
-import type { LinhaDaEntrada } from "@/db/schema/estoque";
+import type { LinhaDaEntrada, ModoDaEntrada } from "@/db/schema/estoque";
 import { driveConfigurado, enviarArquivo, garantirPasta, moverParaLixeira } from "@/documentos/drive";
 import { limparNome } from "@/documentos/pastas";
 
-import { arredondar, chaveDoNome, normalizarUnidade, quantidadeValida } from "./regras";
+import {
+  ajustesDaContagem,
+  arredondar,
+  chaveDoNome,
+  eanValido,
+  MOTIVOS_SAIDA,
+  normalizarUnidade,
+  numeroBr,
+  quantidadeValida,
+  type MotivoSaida,
+} from "./regras";
 
 /**
  * O estoque no banco: itens com saldo, entradas por nota ou pedido, ajuste de
@@ -48,6 +58,8 @@ export async function itensComSaldo(empresaId: string) {
       minimo: schema.itemEstoque.minimo,
       ativo: schema.itemEstoque.ativo,
       modeloEquipamentoId: schema.itemEstoque.modeloEquipamentoId,
+      ean: schema.itemEstoque.ean,
+      custo: schema.itemEstoque.custo,
       saldo: sql<string>`coalesce(sum(${schema.movimentoEstoque.quantidade}), 0)`,
       ultimo: sql<Date | null>`max(${schema.movimentoEstoque.criadoEm})`,
     })
@@ -60,6 +72,7 @@ export async function itensComSaldo(empresaId: string) {
     ...l,
     saldo: arredondar(Number(l.saldo)),
     minimo: l.minimo === null ? null : Number(l.minimo),
+    custo: l.custo === null ? null : Number(l.custo),
     ultimo: l.ultimo ? new Date(l.ultimo) : null,
   }));
 }
@@ -70,8 +83,29 @@ export type ItemComSaldo = Awaited<ReturnType<typeof itensComSaldo>>[number];
 export async function garantirItem(
   tx: Transacao,
   empresaId: string,
-  dados: { nome: string; unidade?: string | null; codigo?: string | null; modeloId?: string | null },
+  dados: {
+    nome: string;
+    unidade?: string | null;
+    codigo?: string | null;
+    modeloId?: string | null;
+    ean?: string | null;
+    custo?: number | null;
+  },
 ): Promise<string> {
+  const ean = eanValido(dados.ean);
+  // O código de barras acha o item antes do nome: a mesma peça com outro texto na nota.
+  if (ean) {
+    const porEan = await tx.query.itemEstoque.findFirst({
+      where: and(eq(schema.itemEstoque.empresaId, empresaId), eq(schema.itemEstoque.ean, ean)),
+      columns: { id: true },
+    });
+    if (porEan) {
+      if (dados.custo !== undefined && dados.custo !== null && dados.custo >= 0) {
+        await tx.update(schema.itemEstoque).set({ custo: String(dados.custo), ativo: true }).where(eq(schema.itemEstoque.id, porEan.id));
+      }
+      return porEan.id;
+    }
+  }
   const nome = dados.nome.trim().replace(/\s+/g, " ").slice(0, 200);
   const chave = chaveDoNome(nome);
   if (!chave) throw new ErroEstoque("O item precisa de um nome.");
@@ -92,11 +126,13 @@ export async function garantirItem(
       unidade: normalizarUnidade(dados.unidade),
       codigo: dados.codigo?.trim().slice(0, 60) || null,
       modeloEquipamentoId: modeloId,
+      ean,
+      custo: dados.custo !== undefined && dados.custo !== null && dados.custo >= 0 ? String(dados.custo) : null,
     })
     .onConflictDoNothing({ target: [schema.itemEstoque.empresaId, schema.itemEstoque.chave] });
   const item = await tx.query.itemEstoque.findFirst({
     where: and(eq(schema.itemEstoque.empresaId, empresaId), eq(schema.itemEstoque.chave, chave)),
-    columns: { id: true, ativo: true, codigo: true, modeloEquipamentoId: true },
+    columns: { id: true, ativo: true, codigo: true, modeloEquipamentoId: true, ean: true },
   });
   if (!item) throw new ErroEstoque("Não deu para criar o item.");
   // Item que já existia volta à lista, e ganha o código e o modelo se não tinha.
@@ -104,6 +140,9 @@ export async function garantirItem(
   if (!item.ativo) completar.ativo = true;
   if (!item.codigo && dados.codigo?.trim()) completar.codigo = dados.codigo.trim().slice(0, 60);
   if (!item.modeloEquipamentoId && modeloId) completar.modeloEquipamentoId = modeloId;
+  if (!item.ean && ean) completar.ean = ean;
+  // O custo da nota mais recente vale.
+  if (dados.custo !== undefined && dados.custo !== null && dados.custo >= 0) completar.custo = String(dados.custo);
   if (Object.keys(completar).length) await tx.update(schema.itemEstoque).set(completar).where(eq(schema.itemEstoque.id, item.id));
   return item.id;
 }
@@ -148,7 +187,7 @@ export async function ajustarSaldo(quem: QuemLanca, itemId: string, contado: num
 export async function salvarItem(
   quem: QuemLanca,
   itemId: string,
-  dados: { nome?: string; unidade?: string; minimo?: number | null; modeloId?: string | null; ativo?: boolean },
+  dados: { nome?: string; unidade?: string; minimo?: number | null; modeloId?: string | null; ativo?: boolean; ean?: string | null },
 ): Promise<void> {
   await db.transaction(async (tx) => {
     const item = await itemDaEmpresa(tx, quem.empresaId, itemId);
@@ -169,6 +208,19 @@ export async function salvarItem(
     if (dados.unidade !== undefined) campos.unidade = normalizarUnidade(dados.unidade);
     if (dados.minimo !== undefined) campos.minimo = dados.minimo === null ? null : String(arredondar(dados.minimo));
     if (dados.ativo !== undefined) campos.ativo = dados.ativo;
+    if (dados.ean !== undefined) {
+      if (!dados.ean?.trim()) campos.ean = null;
+      else {
+        const ean = eanValido(dados.ean);
+        if (!ean) throw new ErroEstoque("O código de barras não é um EAN válido (8, 12, 13 ou 14 dígitos).");
+        const outro = await tx.query.itemEstoque.findFirst({
+          where: and(eq(schema.itemEstoque.empresaId, quem.empresaId), eq(schema.itemEstoque.ean, ean)),
+          columns: { id: true, nome: true },
+        });
+        if (outro && outro.id !== item.id) throw new ErroEstoque(`Esse código de barras já é de "${outro.nome}".`);
+        campos.ean = ean;
+      }
+    }
     if (dados.modeloId !== undefined) {
       if (dados.modeloId) {
         const m = await tx.query.modeloEquipamento.findFirst({
@@ -253,6 +305,26 @@ export interface LinhaConferida {
   codigo: string | null;
   valorUnitario: number | null;
   origem: LinhaDaEntrada["origem"];
+  ean?: string | null;
+}
+
+/** Trava os itens e devolve o saldo de cada um (para ajuste e "define"). */
+async function saldosTravados(tx: Transacao, empresaId: string, ids: string[]): Promise<Map<string, number>> {
+  const saldos = new Map<string, number>();
+  if (!ids.length) return saldos;
+  await tx
+    .select({ id: schema.itemEstoque.id })
+    .from(schema.itemEstoque)
+    .where(and(eq(schema.itemEstoque.empresaId, empresaId), inArray(schema.itemEstoque.id, ids)))
+    .for("update");
+  const linhas = await tx
+    .select({ itemId: schema.movimentoEstoque.itemId, s: sql<string>`coalesce(sum(${schema.movimentoEstoque.quantidade}), 0)` })
+    .from(schema.movimentoEstoque)
+    .where(inArray(schema.movimentoEstoque.itemId, ids))
+    .groupBy(schema.movimentoEstoque.itemId);
+  for (const id of ids) saldos.set(id, 0);
+  for (const l of linhas) saldos.set(l.itemId, arredondar(Number(l.s)));
+  return saldos;
 }
 
 /**
@@ -264,12 +336,11 @@ export async function lancarEntrada(
   entradaId: string,
   cabecalho: { numero: string | null; fornecedor: string | null; emitidaEm: string | null },
   linhas: LinhaConferida[],
-): Promise<{ itens: number }> {
+): Promise<{ itens: number; modo: ModoDaEntrada }> {
   const marcadas = linhas.filter((l) => l.entra);
   if (!marcadas.length) throw new ErroEstoque("Marque pelo menos um item para entrar no estoque.");
   for (const l of marcadas) {
     if (!l.descricao.trim() && !l.itemId) throw new ErroEstoque("Toda linha marcada precisa de um item ou de uma descrição.");
-    if (quantidadeValida(l.quantidade) === null) throw new ErroEstoque(`Quantidade inválida em "${l.descricao || "linha sem nome"}".`);
   }
 
   try {
@@ -281,10 +352,20 @@ export async function lancarEntrada(
         .for("update");
       if (!entrada) throw new ErroEstoque("Entrada não encontrada.");
       if (entrada.situacao !== "rascunho") throw new ErroEstoque("Esta entrada já foi lançada.");
+      const modo = entrada.modo;
+      // Soma pede quantidade maior que zero; "define" aceita zero (não tem mais); cadastro ignora.
+      for (const l of marcadas) {
+        const q = modo === "define" ? numeroBr(String(l.quantidade ?? "")) : quantidadeValida(l.quantidade);
+        if (modo !== "cadastro" && (q === null || q < 0)) throw new ErroEstoque(`Quantidade inválida em "${l.descricao || "linha sem nome"}".`);
+      }
+      const observacao = [cabecalho.numero ? `Nota/pedido ${cabecalho.numero}` : null, cabecalho.fornecedor].filter(Boolean).join(" · ") || null;
+      /** No modo "define", o total contado de cada item (duas linhas do mesmo item somam). */
+      const definidos = new Map<string, number>();
 
       const finais: LinhaDaEntrada[] = [];
       for (const l of linhas) {
-        const quantidade = quantidadeValida(l.quantidade) ?? 0;
+        const quantidade =
+          modo === "define" ? arredondar(Math.max(0, numeroBr(String(l.quantidade ?? "")) ?? 0)) : (quantidadeValida(l.quantidade) ?? 0);
         let itemId: string | null = null;
         if (l.entra) {
           if (l.itemId) {
@@ -297,18 +378,35 @@ export async function lancarEntrada(
               unidade: l.unidade,
               codigo: l.codigo,
               modeloId: l.modeloId,
+              ean: l.ean,
+              custo: l.valorUnitario,
             });
           }
-          await tx.insert(schema.movimentoEstoque).values({
-            empresaId: quem.empresaId,
-            itemId,
-            quantidade: String(quantidade),
-            motivo: "entrada",
-            entradaId: entrada.id,
-            observacao: [cabecalho.numero ? `Nota/pedido ${cabecalho.numero}` : null, cabecalho.fornecedor].filter(Boolean).join(" · ") || null,
-            usuarioId: quem.id,
-            origem: "web",
-          });
+          // Item existente: guarda o código de barras e o custo que vieram agora.
+          const extra: Partial<typeof schema.itemEstoque.$inferInsert> = {};
+          const ean = eanValido(l.ean);
+          if (ean) extra.ean = ean;
+          if (l.valorUnitario !== null && l.valorUnitario >= 0) extra.custo = String(l.valorUnitario);
+          if (l.itemId && Object.keys(extra).length) {
+            await tx
+              .update(schema.itemEstoque)
+              .set(extra)
+              .where(and(eq(schema.itemEstoque.id, itemId), ean ? sql`${schema.itemEstoque.ean} is null or ${schema.itemEstoque.ean} = ${ean}` : undefined));
+          }
+          if (modo === "soma") {
+            await tx.insert(schema.movimentoEstoque).values({
+              empresaId: quem.empresaId,
+              itemId,
+              quantidade: String(quantidade),
+              motivo: "entrada",
+              entradaId: entrada.id,
+              observacao,
+              usuarioId: quem.id,
+              origem: "web",
+            });
+          } else if (modo === "define") {
+            definidos.set(itemId, arredondar((definidos.get(itemId) ?? 0) + quantidade));
+          }
         }
         finais.push({
           descricao: l.descricao.trim().slice(0, 300),
@@ -321,7 +419,28 @@ export async function lancarEntrada(
           motivo: null,
           itemId,
           modeloId: l.modeloId,
+          ean: eanValido(l.ean),
         });
+      }
+
+      // "O que tem hoje na loja": o saldo de cada item passa a ser o da planilha.
+      if (modo === "define" && definidos.size) {
+        const saldos = await saldosTravados(tx, quem.empresaId, [...definidos.keys()]);
+        const ajustes = ajustesDaContagem(definidos, saldos);
+        if (ajustes.length) {
+          await tx.insert(schema.movimentoEstoque).values(
+            ajustes.map((a) => ({
+              empresaId: quem.empresaId,
+              itemId: a.itemId,
+              quantidade: String(a.diferenca),
+              motivo: "ajuste",
+              entradaId: entrada.id,
+              observacao: observacao ? `Carga inicial · ${observacao}` : "Carga inicial (planilha)",
+              usuarioId: quem.id,
+              origem: "web",
+            })),
+          );
+        }
       }
 
       await tx
@@ -336,7 +455,7 @@ export async function lancarEntrada(
           lancadaEm: new Date(),
         })
         .where(eq(schema.entradaEstoque.id, entrada.id));
-      return { itens: marcadas.length };
+      return { itens: marcadas.length, modo };
     });
   } catch (e) {
     const err = e as { code?: string; cause?: { code?: string } };
@@ -449,19 +568,261 @@ export async function descartarRascunho(quem: QuemLanca, entradaId: string): Pro
 
 // ------------------------------------------------------------------ histórico
 
-export async function movimentos(empresaId: string, filtro: { itemId?: string | null } = {}) {
+export async function movimentos(empresaId: string, filtro: { itemId?: string | null; clienteId?: string | null } = {}) {
   return db.query.movimentoEstoque.findMany({
     where: and(
       eq(schema.movimentoEstoque.empresaId, empresaId),
       filtro.itemId ? eq(schema.movimentoEstoque.itemId, filtro.itemId) : undefined,
+      filtro.clienteId ? eq(schema.movimentoEstoque.clienteId, filtro.clienteId) : undefined,
     ),
     with: {
-      item: { columns: { id: true, nome: true, unidade: true } },
+      item: { columns: { id: true, nome: true, unidade: true, custo: true } },
       usuario: { columns: { nome: true } },
       ordemServico: { columns: { id: true, numero: true } },
       entrada: { columns: { id: true, numero: true, fornecedor: true } },
+      saida: { columns: { id: true, motivo: true, situacao: true } },
+      cliente: { columns: { id: true, nome: true } },
+      projeto: { columns: { id: true, titulo: true } },
     },
     orderBy: desc(schema.movimentoEstoque.criadoEm),
     limit: 2000,
+  });
+}
+
+// ------------------------------------------------------------------ saída avulsa (rodada 3)
+
+export interface NovaSaida {
+  motivo: string;
+  clienteId: string | null;
+  projetoId: string | null;
+  observacao: string | null;
+  linhas: { itemId: string; quantidade: unknown }[];
+}
+
+/**
+ * Saída avulsa: o material que sai sem OS (venda no balcão, obra, garantia,
+ * perda, uso interno). Venda e obra pedem o cliente ou o projeto, para dar o
+ * custo de material por obra. O saldo pode ficar negativo, como na OS.
+ */
+export async function lancarSaida(quem: QuemLanca, nova: NovaSaida): Promise<{ saidaId: string; itens: number }> {
+  if (!(nova.motivo in MOTIVOS_SAIDA)) throw new ErroEstoque("Escolha o motivo da saída.");
+  const motivo = nova.motivo as MotivoSaida;
+  const linhas = nova.linhas.filter((l) => l.itemId);
+  if (!linhas.length) throw new ErroEstoque("Escolha pelo menos um item.");
+  for (const l of linhas) {
+    if (quantidadeValida(l.quantidade) === null) throw new ErroEstoque("Toda linha precisa da quantidade (maior que zero).");
+  }
+
+  return db.transaction(async (tx) => {
+    let clienteId = nova.clienteId;
+    let projetoId = nova.projetoId;
+    if (projetoId) {
+      const p = await tx.query.projeto.findFirst({
+        where: and(eq(schema.projeto.id, projetoId), eq(schema.projeto.empresaId, quem.empresaId)),
+        columns: { id: true, clienteId: true },
+      });
+      if (!p) throw new ErroEstoque("Projeto não encontrado.");
+      if (clienteId && clienteId !== p.clienteId) throw new ErroEstoque("Esse projeto é de outro cliente.");
+      clienteId = p.clienteId;
+    }
+    if (clienteId) {
+      const c = await tx.query.cliente.findFirst({
+        where: and(eq(schema.cliente.id, clienteId), eq(schema.cliente.empresaId, quem.empresaId)),
+        columns: { id: true },
+      });
+      if (!c) throw new ErroEstoque("Cliente não encontrado.");
+    } else projetoId = null;
+    if (MOTIVOS_SAIDA[motivo].exigeCliente && !clienteId) {
+      throw new ErroEstoque(`${MOTIVOS_SAIDA[motivo].rotulo}: diga para qual cliente ou obra.`);
+    }
+
+    const ids = [...new Set(linhas.map((l) => l.itemId))];
+    const itens = await tx.query.itemEstoque.findMany({
+      where: and(eq(schema.itemEstoque.empresaId, quem.empresaId), inArray(schema.itemEstoque.id, ids)),
+      columns: { id: true },
+    });
+    if (itens.length !== ids.length) throw new ErroEstoque("Um dos itens não existe mais. Recarregue a página.");
+
+    const [saida] = await tx
+      .insert(schema.saidaEstoque)
+      .values({
+        empresaId: quem.empresaId,
+        motivo,
+        clienteId,
+        projetoId,
+        observacao: nova.observacao?.trim().slice(0, 500) || null,
+        criadoPor: quem.id,
+      })
+      .returning({ id: schema.saidaEstoque.id });
+    await tx.insert(schema.movimentoEstoque).values(
+      linhas.map((l) => ({
+        empresaId: quem.empresaId,
+        itemId: l.itemId,
+        quantidade: String(-(quantidadeValida(l.quantidade) ?? 0)),
+        motivo: "saida",
+        saidaId: saida.id,
+        clienteId,
+        projetoId,
+        observacao: MOTIVOS_SAIDA[motivo].rotulo + (nova.observacao?.trim() ? ` · ${nova.observacao.trim().slice(0, 200)}` : ""),
+        usuarioId: quem.id,
+        origem: "web",
+      })),
+    );
+    return { saidaId: saida.id, itens: linhas.length };
+  });
+}
+
+/** Desfaz uma saída lançada por engano: o material volta, com estorno no histórico. */
+export async function desfazerSaida(quem: QuemLanca, saidaId: string): Promise<void> {
+  await db.transaction(async (tx) => {
+    const [saida] = await tx
+      .select({ id: schema.saidaEstoque.id, situacao: schema.saidaEstoque.situacao, clienteId: schema.saidaEstoque.clienteId, projetoId: schema.saidaEstoque.projetoId })
+      .from(schema.saidaEstoque)
+      .where(and(eq(schema.saidaEstoque.id, saidaId), eq(schema.saidaEstoque.empresaId, quem.empresaId)))
+      .for("update");
+    if (!saida) throw new ErroEstoque("Saída não encontrada.");
+    if (saida.situacao !== "lancada") throw new ErroEstoque("Esta saída já foi desfeita.");
+    const somado = await tx
+      .select({ itemId: schema.movimentoEstoque.itemId, total: sql<string>`sum(${schema.movimentoEstoque.quantidade})` })
+      .from(schema.movimentoEstoque)
+      .where(eq(schema.movimentoEstoque.saidaId, saida.id))
+      .groupBy(schema.movimentoEstoque.itemId);
+    const estornos = somado.filter((x) => Math.abs(Number(x.total)) >= 0.0005);
+    if (estornos.length) {
+      await tx.insert(schema.movimentoEstoque).values(
+        estornos.map((x) => ({
+          empresaId: quem.empresaId,
+          itemId: x.itemId,
+          quantidade: String(arredondar(-Number(x.total))),
+          motivo: "estorno",
+          saidaId: saida.id,
+          clienteId: saida.clienteId,
+          projetoId: saida.projetoId,
+          observacao: "Saída desfeita",
+          usuarioId: quem.id,
+          origem: "web",
+        })),
+      );
+    }
+    await tx
+      .update(schema.saidaEstoque)
+      .set({ situacao: "desfeita", desfeitaPor: quem.id, desfeitaEm: new Date() })
+      .where(eq(schema.saidaEstoque.id, saida.id));
+  });
+}
+
+// ------------------------------------------------------------------ contagem de inventário (rodada 3)
+
+export interface NovaContagem {
+  origem: "web" | "app";
+  observacao?: string | null;
+  /** Id gerado no celular: o reenvio da fila não lança duas vezes. */
+  idCliente?: string | null;
+  linhas: { itemId: string; contado: unknown; ean?: string | null }[];
+}
+
+/**
+ * Fecha uma contagem: o saldo de cada item contado passa a ser o número
+ * contado (a diferença vira ajuste no livro). O que não foi contado fica
+ * como está. Código de barras lido na contagem fica gravado no item.
+ */
+export async function lancarContagem(
+  quem: QuemLanca,
+  nova: NovaContagem,
+): Promise<{ contagemId: string; itens: number; ajustes: number; repetida: boolean }> {
+  if (nova.idCliente) {
+    const ja = await db.query.contagemEstoque.findFirst({
+      where: and(eq(schema.contagemEstoque.empresaId, quem.empresaId), eq(schema.contagemEstoque.idCliente, nova.idCliente)),
+    });
+    if (ja) return { contagemId: ja.id, itens: ja.itens, ajustes: ja.ajustes, repetida: true };
+  }
+  const contados = new Map<string, number>();
+  const eans = new Map<string, string>();
+  for (const l of nova.linhas) {
+    const n = numeroBr(String(l.contado ?? ""));
+    if (!l.itemId || n === null) continue;
+    if (n < 0 || n > 1_000_000) throw new ErroEstoque("Quantidade contada inválida (zero ou mais).");
+    // O mesmo item contado em dois lugares da loja soma.
+    contados.set(l.itemId, arredondar((contados.get(l.itemId) ?? 0) + n));
+    const ean = eanValido(l.ean);
+    if (ean) eans.set(l.itemId, ean);
+  }
+  if (!contados.size) throw new ErroEstoque("Conte pelo menos um item.");
+
+  try {
+    return await db.transaction(async (tx) => {
+      const ids = [...contados.keys()];
+      const existentes = await tx.query.itemEstoque.findMany({
+        where: and(eq(schema.itemEstoque.empresaId, quem.empresaId), inArray(schema.itemEstoque.id, ids)),
+        columns: { id: true },
+      });
+      if (existentes.length !== ids.length) throw new ErroEstoque("Um dos itens contados não existe mais.");
+      const saldos = await saldosTravados(tx, quem.empresaId, ids);
+      const ajustes = ajustesDaContagem(contados, saldos);
+      const [contagem] = await tx
+        .insert(schema.contagemEstoque)
+        .values({
+          empresaId: quem.empresaId,
+          origem: nova.origem,
+          observacao: nova.observacao?.trim().slice(0, 300) || null,
+          itens: contados.size,
+          ajustes: ajustes.length,
+          criadoPor: quem.id,
+          idCliente: nova.idCliente ?? null,
+        })
+        .returning({ id: schema.contagemEstoque.id });
+      if (ajustes.length) {
+        await tx.insert(schema.movimentoEstoque).values(
+          ajustes.map((a) => ({
+            empresaId: quem.empresaId,
+            itemId: a.itemId,
+            quantidade: String(a.diferenca),
+            motivo: "ajuste",
+            contagemId: contagem.id,
+            observacao: nova.observacao?.trim() ? `Contagem · ${nova.observacao.trim().slice(0, 200)}` : "Contagem de inventário",
+            usuarioId: quem.id,
+            origem: nova.origem,
+          })),
+        );
+      }
+      for (const [itemId, ean] of eans) {
+        // Só grava se nenhum outro item já usa esse código.
+        const outro = await tx.query.itemEstoque.findFirst({
+          where: and(eq(schema.itemEstoque.empresaId, quem.empresaId), eq(schema.itemEstoque.ean, ean)),
+          columns: { id: true },
+        });
+        if (!outro) await tx.update(schema.itemEstoque).set({ ean }).where(eq(schema.itemEstoque.id, itemId));
+      }
+      return { contagemId: contagem.id, itens: contados.size, ajustes: ajustes.length, repetida: false };
+    });
+  } catch (e) {
+    const err = e as { code?: string; cause?: { code?: string } };
+    if (nova.idCliente && (err.code === "23505" || err.cause?.code === "23505")) {
+      const ja = await db.query.contagemEstoque.findFirst({
+        where: and(eq(schema.contagemEstoque.empresaId, quem.empresaId), eq(schema.contagemEstoque.idCliente, nova.idCliente)),
+      });
+      if (ja) return { contagemId: ja.id, itens: ja.itens, ajustes: ja.ajustes, repetida: true };
+    }
+    throw e;
+  }
+}
+
+/** Grava (ou troca) o código de barras de um item. Recusa se outro item já usa. */
+export async function gravarEan(quem: QuemLanca, itemId: string, bruto: string): Promise<string> {
+  const ean = eanValido(bruto);
+  if (!ean) throw new ErroEstoque("Esse código de barras não é um EAN válido.");
+  return db.transaction(async (tx) => {
+    const outro = await tx.query.itemEstoque.findFirst({
+      where: and(eq(schema.itemEstoque.empresaId, quem.empresaId), eq(schema.itemEstoque.ean, ean)),
+      columns: { id: true, nome: true },
+    });
+    if (outro && outro.id !== itemId) throw new ErroEstoque(`Esse código já é de "${outro.nome}".`);
+    const feito = await tx
+      .update(schema.itemEstoque)
+      .set({ ean })
+      .where(and(eq(schema.itemEstoque.id, itemId), eq(schema.itemEstoque.empresaId, quem.empresaId)))
+      .returning({ id: schema.itemEstoque.id });
+    if (!feito.length) throw new ErroEstoque("Item não encontrado.");
+    return ean;
   });
 }

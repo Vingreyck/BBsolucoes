@@ -1,6 +1,7 @@
 "use server";
 
 import { and, asc, eq } from "drizzle-orm";
+import ExcelJS from "exceljs";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -12,6 +13,10 @@ import {
   ajustarSaldo,
   descartarRascunho,
   desfazerEntrada,
+  desfazerSaida,
+  gravarEan,
+  lancarContagem,
+  lancarSaida,
   ErroEstoque,
   guardarArquivo,
   lancarAMao,
@@ -20,7 +25,18 @@ import {
   type LinhaConferida,
 } from "@/estoque/estoque";
 import { lerDocumentoDeEntrada, tipoDoArquivoDeEntrada, type DocumentoLido, type PapelDoArquivo } from "@/estoque/ler-documento";
-import { marcarRepetidos, normalizarUnidade, numeroBr, sugerirItem } from "@/estoque/regras";
+import {
+  ehXmlDeNota,
+  juntarVariasNotas,
+  lerCsv,
+  lerPlanilha,
+  lerXmlDaNota,
+  marcarRepetidos,
+  normalizarUnidade,
+  numeroBr,
+  sugerirItem,
+  type NotaLida,
+} from "@/estoque/regras";
 
 /**
  * As ações do estoque no site. A regra mora em `@/estoque`; aqui fica o que é
@@ -126,7 +142,7 @@ export async function enviarDocumentosAction(form: FormData): Promise<void> {
     const [itens, modelos] = await Promise.all([
       db.query.itemEstoque.findMany({
         where: eq(schema.itemEstoque.empresaId, usuario.empresaId),
-        columns: { id: true, nome: true, codigo: true, modeloEquipamentoId: true },
+        columns: { id: true, nome: true, codigo: true, modeloEquipamentoId: true, ean: true },
       }),
       db.query.modeloEquipamento.findMany({
         where: eq(schema.modeloEquipamento.empresaId, usuario.empresaId),
@@ -224,7 +240,8 @@ function linhasDoFormulario(form: FormData): LinhaConferida[] {
       modeloId: texto(form, `modelo_${i}`, 40) || null,
       codigo: texto(form, `codigo_${i}`, 60) || null,
       valorUnitario: numeroBr(texto(form, `valor_${i}`, 20)),
-      origem: origem === "observacao" || origem === "pedido" ? origem : "lista",
+      ean: texto(form, `ean_${i}`, 20) || null,
+      origem: origem === "observacao" || origem === "pedido" || origem === "planilha" ? origem : "lista",
     });
   }
   return linhas;
@@ -244,6 +261,9 @@ export async function lancarEntradaAction(entradaId: string, form: FormData): Pr
   const cabecalho = cabecalhoDoFormulario(form);
   const m = await tentar(async () => {
     const r = await lancarEntrada({ id: usuario.id, empresaId: usuario.empresaId }, entradaId, cabecalho, linhas);
+    const n = r.itens === 1 ? "1 item" : `${r.itens} itens`;
+    if (r.modo === "cadastro") return `${n} no cadastro, com código e custo. O saldo não mudou: conte a loja em Estoque → Contagem.`;
+    if (r.modo === "define") return `Carga inicial lançada: o saldo de ${n} passou a ser o da planilha.`;
     return r.itens === 1 ? "1 item entrou no estoque." : `${r.itens} itens entraram no estoque.`;
   });
   if (m.erro) {
@@ -343,8 +363,242 @@ export async function salvarItemAction(itemId: string, form: FormData): Promise<
       minimo,
       modeloId: texto(form, "modelo", 40) || null,
       ativo: form.get("ativo") === "on",
+      ean: form.has("ean") ? texto(form, "ean", 20) : undefined,
     });
     return "Item salvo.";
+  });
+  revalidar();
+  voltarParaSaldo(form, m);
+}
+
+// ------------------------------------------------------------------ carga inicial (rodada 3)
+
+const PLANILHA_MAXIMA = 10 * 1024 * 1024;
+
+/** A célula do ExcelJS como texto (fórmula vira o resultado; texto rico, o texto). */
+function celula(v: unknown): string {
+  if (v === null || v === undefined) return "";
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  if (typeof v === "object" && "result" in v) return String((v as { result: unknown }).result ?? "");
+  if (typeof v === "object" && "richText" in v) return (v as { richText: { text: string }[] }).richText.map((r) => r.text).join("");
+  if (typeof v === "object" && "text" in v) return String((v as { text: unknown }).text ?? "");
+  return String(v);
+}
+
+async function tabelaDaPlanilha(arquivo: File): Promise<string[][]> {
+  const conteudo = Buffer.from(await arquivo.arrayBuffer());
+  if (/\.xlsx$/i.test(arquivo.name) || (conteudo[0] === 0x50 && conteudo[1] === 0x4b)) {
+    const livro = new ExcelJS.Workbook();
+    try {
+      await livro.xlsx.load(conteudo as unknown as ArrayBuffer);
+    } catch {
+      throw new ErroEstoque("Não deu para abrir a planilha. Salve como .xlsx (Excel) ou .csv e tente de novo.");
+    }
+    // A aba com mais linhas preenchidas: a do estoque costuma ser a maior.
+    const aba = [...livro.worksheets].sort((a, b) => b.actualRowCount - a.actualRowCount)[0];
+    const linhas: string[][] = [];
+    aba?.eachRow({ includeEmpty: false }, (linha) => {
+      const celulas: string[] = [];
+      linha.eachCell({ includeEmpty: true }, (c, i) => {
+        celulas[i - 1] = celula(c.value);
+      });
+      linhas.push(Array.from(celulas, (c) => c ?? ""));
+    });
+    return linhas;
+  }
+  if (/\.(csv|txt)$/i.test(arquivo.name)) {
+    // O Excel em português salva CSV em Windows-1252; UTF-8 com acento quebrado denuncia.
+    const utf8 = conteudo.toString("utf8");
+    return lerCsv(utf8.includes("\uFFFD") ? new TextDecoder("windows-1252").decode(conteudo) : utf8);
+  }
+  if (/\.xls$/i.test(arquivo.name)) throw new ErroEstoque("Planilha .xls antiga: abra no Excel e salve como .xlsx.");
+  throw new ErroEstoque("A planilha precisa ser .xlsx ou .csv.");
+}
+
+async function itensEModelos(empresaId: string) {
+  return Promise.all([
+    db.query.itemEstoque.findMany({
+      where: eq(schema.itemEstoque.empresaId, empresaId),
+      columns: { id: true, nome: true, codigo: true, modeloEquipamentoId: true, ean: true },
+    }),
+    db.query.modeloEquipamento.findMany({
+      where: eq(schema.modeloEquipamento.empresaId, empresaId),
+      columns: { id: true, fabricante: true, modelo: true },
+    }),
+  ]);
+}
+
+/**
+ * A planilha que a loja já usa: cada linha vira item na conferência, com
+ * sugestão de item existente. `modo`: "define" (a planilha diz o que tem hoje:
+ * o saldo passa a ser aquele) ou "soma" (uma compra: soma no saldo).
+ */
+export async function importarPlanilhaAction(form: FormData): Promise<void> {
+  const usuario = await exigirEstoque();
+  let criada: string | null = null;
+  const m = await tentar(async () => {
+    const arquivo = form.get("planilha");
+    if (!(arquivo instanceof File) || arquivo.size === 0) throw new ErroEstoque("Escolha a planilha.");
+    if (arquivo.size > PLANILHA_MAXIMA) throw new ErroEstoque("A planilha passou de 10 MB.");
+    const lida = lerPlanilha(await tabelaDaPlanilha(arquivo));
+    if (!lida) {
+      throw new ErroEstoque("Não achei a coluna com o nome do item. A primeira linha precisa dos títulos (ex.: Produto, Quantidade, Custo).");
+    }
+    if (!lida.linhas.length) throw new ErroEstoque("A planilha não tem nenhuma linha com item.");
+    const modo = form.get("modo") === "soma" ? "soma" : "define";
+    const [itens, modelos] = await itensEModelos(usuario.empresaId);
+    const linhas = lida.linhas.slice(0, 2000).map((l) => ({ ...l, ...sugerirItem(l, itens, modelos) }));
+    const avisos = [
+      lida.colunas.quantidade === undefined ? "A planilha não tem coluna de quantidade: confira as quantidades antes de lançar." : null,
+      lida.ignoradas ? `${lida.ignoradas} linha(s) sem quantidade legível ficaram de fora.` : null,
+      lida.linhas.length > 2000 ? "Só as 2.000 primeiras linhas entraram." : null,
+    ].filter(Boolean);
+    const [entrada] = await db
+      .insert(schema.entradaEstoque)
+      .values({
+        empresaId: usuario.empresaId,
+        leitura: "planilha",
+        modo,
+        fornecedor: modo === "define" ? "Carga inicial" : null,
+        numero: arquivo.name.replace(/\.[^.]+$/, "").slice(0, 60),
+        itensLidos: linhas,
+        aviso: avisos.join("\n") || null,
+        criadoPor: usuario.id,
+      })
+      .returning({ id: schema.entradaEstoque.id });
+    criada = entrada.id;
+  });
+  if (!criada) redirect(destino("/estoque/entradas/nova", m) + "#carga");
+  revalidar();
+  redirect(`/estoque/entradas/${criada}`);
+}
+
+/**
+ * Várias NF-e em XML de uma vez (as compras antigas): cria os itens com
+ * código, código de barras e custo, sem mexer no saldo — a quantidade real
+ * sai da contagem, para não somar o que já foi usado.
+ */
+export async function importarNotasAction(form: FormData): Promise<void> {
+  const usuario = await exigirEstoque();
+  let criada: string | null = null;
+  const m = await tentar(async () => {
+    const arquivos = form.getAll("notas").filter((f): f is File => f instanceof File && f.size > 0);
+    if (!arquivos.length) throw new ErroEstoque("Escolha os XML das notas.");
+    if (arquivos.length > 300) throw new ErroEstoque("Mande até 300 notas por vez.");
+    const notas: NotaLida[] = [];
+    const recusadas: string[] = [];
+    for (const f of arquivos) {
+      if (f.size > 2 * 1024 * 1024) {
+        recusadas.push(f.name);
+        continue;
+      }
+      const bytes = new Uint8Array(await f.arrayBuffer());
+      const nota = ehXmlDeNota(bytes) ? lerXmlDaNota(Buffer.from(bytes).toString("utf8")) : null;
+      if (nota) notas.push(nota);
+      else recusadas.push(f.name);
+    }
+    if (!notas.length) throw new ErroEstoque("Nenhum dos arquivos é XML de NF-e.");
+    const [itens, modelos] = await itensEModelos(usuario.empresaId);
+    const linhas = juntarVariasNotas(notas).map((l) => ({ ...l, ...sugerirItem(l, itens, modelos) }));
+    const fornecedores = [...new Set(notas.map((n) => n.fornecedor).filter(Boolean))];
+    const avisos = [
+      `${notas.length} nota(s) lida(s)${fornecedores.length ? ` de ${fornecedores.length} fornecedor(es)` : ""}. Os itens entram no cadastro com código e custo; o saldo não muda — conte a loja depois.`,
+      recusadas.length ? `Não são XML de NF-e (ficaram de fora): ${recusadas.slice(0, 10).join(", ")}${recusadas.length > 10 ? "…" : ""}` : null,
+    ].filter(Boolean);
+    const [entrada] = await db
+      .insert(schema.entradaEstoque)
+      .values({
+        empresaId: usuario.empresaId,
+        leitura: "xml",
+        modo: "cadastro",
+        numero: notas.length === 1 ? notas[0].numero : `${notas.length} notas`,
+        fornecedor: fornecedores.length === 1 ? fornecedores[0] : fornecedores.length ? "Vários fornecedores" : null,
+        itensLidos: linhas,
+        aviso: avisos.join("\n"),
+        criadoPor: usuario.id,
+      })
+      .returning({ id: schema.entradaEstoque.id });
+    criada = entrada.id;
+  });
+  if (!criada) redirect(destino("/estoque/entradas/nova", m) + "#carga");
+  revalidar();
+  redirect(`/estoque/entradas/${criada}`);
+}
+
+// ------------------------------------------------------------------ saída avulsa (rodada 3)
+
+export async function lancarSaidaAction(form: FormData): Promise<void> {
+  const usuario = await exigirEstoque();
+  const total = Math.min(200, Number(form.get("linhas") ?? 0) || 0);
+  const linhas = Array.from({ length: total }, (_, i) => ({
+    itemId: texto(form, `item_${i}`, 40),
+    quantidade: texto(form, `quantidade_${i}`, 20),
+  })).filter((l) => l.itemId || l.quantidade);
+  const m = await tentar(async () => {
+    if (linhas.some((l) => !l.itemId)) throw new ErroEstoque("Escolha o item de cada linha (da lista do estoque).");
+    const r = await lancarSaida(
+      { id: usuario.id, empresaId: usuario.empresaId },
+      {
+        motivo: texto(form, "motivo", 12),
+        clienteId: texto(form, "clienteId", 40) || null,
+        projetoId: texto(form, "projetoId", 40) || null,
+        observacao: texto(form, "observacao", 500) || null,
+        linhas,
+      },
+    );
+    return r.itens === 1 ? "Saída lançada: 1 item saiu do estoque." : `Saída lançada: ${r.itens} itens saíram do estoque.`;
+  });
+  revalidar();
+  redirect(destino(m.erro ? "/estoque/saida" : "/estoque/movimentos?motivo=saida", m));
+}
+
+export async function desfazerSaidaAction(saidaId: string, form: FormData): Promise<void> {
+  const usuario = await exigirEstoque();
+  const volta = texto(form, "volta", 300);
+  const caminho = volta.startsWith("/estoque") && !volta.startsWith("//") ? volta.split("?")[0] : "/estoque/movimentos";
+  if (usuario.papel !== "adm") redirect(destino(caminho, { erro: "Só o administrador desfaz uma saída." }));
+  const m = await tentar(async () => {
+    await desfazerSaida({ id: usuario.id, empresaId: usuario.empresaId }, saidaId);
+    return "Saída desfeita: o material voltou para o estoque (com estorno no histórico).";
+  });
+  revalidar();
+  redirect(destino(caminho, m));
+}
+
+// ------------------------------------------------------------------ contagem (rodada 3)
+
+export async function lancarContagemAction(form: FormData): Promise<void> {
+  const usuario = await exigirEstoque();
+  let bruto: unknown = [];
+  try {
+    bruto = JSON.parse(String(form.get("contados") ?? "[]"));
+  } catch {
+    bruto = [];
+  }
+  const linhas = (Array.isArray(bruto) ? bruto : [])
+    .filter((l): l is Record<string, unknown> => Boolean(l) && typeof l === "object")
+    .map((l) => ({
+      itemId: typeof l.itemId === "string" && /^[0-9a-f-]{36}$/i.test(l.itemId) ? l.itemId : "",
+      contado: l.contado,
+      ean: typeof l.ean === "string" ? l.ean : null,
+    }));
+  const m = await tentar(async () => {
+    const r = await lancarContagem(
+      { id: usuario.id, empresaId: usuario.empresaId },
+      { origem: "web", observacao: texto(form, "observacao", 300) || null, idCliente: texto(form, "idCliente", 64) || null, linhas },
+    );
+    if (r.repetida) return "Esta contagem já tinha sido lançada.";
+    return `Contagem lançada: ${r.itens} ${r.itens === 1 ? "item contado" : "itens contados"}, ${r.ajustes} ${r.ajustes === 1 ? "ajuste" : "ajustes"} no saldo.`;
+  });
+  revalidar();
+  redirect(destino(m.erro ? "/estoque/contagem" : "/estoque", m));
+}
+
+export async function gravarEanAction(itemId: string, form: FormData): Promise<void> {
+  const usuario = await exigirEstoque();
+  const m = await tentar(async () => {
+    const ean = await gravarEan({ id: usuario.id, empresaId: usuario.empresaId }, itemId, texto(form, "ean", 20));
+    return `Código de barras ${ean} gravado.`;
   });
   revalidar();
   voltarParaSaldo(form, m);

@@ -11168,7 +11168,7 @@ textarea {
 }
 .ap-kit-linha {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 110px 140px auto;
+  grid-template-columns: minmax(0, 1fr) 110px auto;
   align-items: end;
   gap: 0.6rem;
   padding: 0.8rem 0.9rem;
@@ -12491,4 +12491,190 @@ textarea {
 }
 .lista .tabela.es-tabela-saldo {
   min-width: 520px;
+}
+
+/* ---- Estoque, rodada 3: carga inicial, saída, contagem, previsto ---- */
+.es-carga-grade {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0.85rem;
+}
+.es-carga {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--raio-p);
+  background: var(--surface-2);
+}
+.es-carga h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.es-carga h3 svg {
+  color: var(--accent);
+}
+.es-carga .nota {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+.es-carga .botao {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 0.4rem;
+}
+.es-opcoes {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 0.82rem;
+}
+.es-opcoes legend {
+  margin-bottom: 0.25rem;
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.es-opcoes label {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  cursor: pointer;
+}
+.es-opcoes input {
+  accent-color: var(--accent);
+}
+.es-opcoes small {
+  color: var(--ink-3);
+}
+.es-campo-fixo {
+  display: flex;
+  align-items: center;
+  color: var(--ink-3);
+  background: transparent;
+  border-style: dashed;
+}
+.es-leitor {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.6rem 0.9rem;
+  padding: 0.9rem 1rem;
+  border: 1.5px dashed color-mix(in srgb, var(--accent) 40%, var(--line));
+  border-radius: calc(var(--raio) + 2px);
+  background: linear-gradient(180deg, var(--accent-soft), transparent 140%), var(--surface);
+}
+.es-leitor-icone {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--accent);
+  color: #fff;
+}
+.es-leitor-campo {
+  display: grid;
+  gap: 0.3rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.es-leitor-campo .campo-busca {
+  max-width: none;
+}
+.es-leitor-campo input {
+  min-height: 42px;
+  font-size: 0.95rem;
+}
+.es-leitor-recado {
+  grid-column: 1 / -1;
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.es-leitor-recado.ok {
+  color: var(--ok);
+}
+.es-leitor-recado.erro {
+  color: var(--crit);
+}
+.es-desconhecido {
+  flex-wrap: wrap;
+}
+.es-desconhecido-acoes {
+  display: flex;
+  flex: 1 1 100%;
+  align-items: center;
+  gap: 0.5rem;
+}
+.es-desconhecido-acoes .es-campo {
+  max-width: 22rem;
+}
+.es-conf.es-contagem-tabela {
+  min-width: 560px;
+}
+.es-conf.es-contagem-tabela td {
+  vertical-align: middle;
+}
+.es-tipo.saida {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.es-previsto {
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 0.85rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--raio-p);
+  background: var(--surface-2);
+}
+.es-previsto-topo {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: 0.84rem;
+}
+.es-previsto-topo .botao {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 30px;
+  font-size: 0.78rem;
+}
+.es-previsto-lista {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.82rem;
+}
+.es-previsto-lista li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.2rem 0.75rem;
+}
+.es-previsto-lista small {
+  color: var(--ink-3);
+}
+.es-previsto-lista li.feito span {
+  color: var(--ink-3);
+  text-decoration: line-through;
+}
+.es-previsto-lista li.feito small {
+  color: var(--ok);
 }
