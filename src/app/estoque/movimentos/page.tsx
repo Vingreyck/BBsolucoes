@@ -4,6 +4,7 @@ import Link from "next/link";
 
 import { db, schema } from "@/db";
 import { exigirEstoque } from "@/estoque/acesso";
+import { temOs } from "@/os/acesso";
 import { itensComSaldo, movimentos } from "@/estoque/estoque";
 import { MOTIVOS_SAIDA, quantidadeLegivel } from "@/estoque/regras";
 import { formatarInstante } from "@/os/relogio";
@@ -62,6 +63,7 @@ export default async function Movimentos({
   const atuais = { item: item?.id, motivo: motivo || undefined, cliente: cliente?.id };
   const aqui = endereco("/estoque/movimentos", atuais, { pagina: pagina.pagina });
   const ehAdm = usuario.papel === "adm";
+  const abreOs = temOs(usuario.papel);
   // Custo do material da obra: o que saiu menos o que voltou, pelo último custo de cada item.
   const custoDaObra = cliente
     ? todos.reduce((t, m) => t + (m.item.custo === null ? 0 : -Number(m.quantidade) * Number(m.item.custo)), 0)
@@ -166,7 +168,12 @@ export default async function Movimentos({
                   {pagina.itens.map((m) => {
                     const q = Number(m.quantidade);
                     const ref = m.ordemServico ? (
-                      <Link href={`/os/${m.ordemServico.id}`}>OS {numeroOs(m.ordemServico.numero)}</Link>
+                      // O papel estoque não abre OS: o número aparece sem link.
+                      abreOs ? (
+                        <Link href={`/os/${m.ordemServico.id}`}>OS {numeroOs(m.ordemServico.numero)}</Link>
+                      ) : (
+                        <span>OS {numeroOs(m.ordemServico.numero)}</span>
+                      )
                     ) : m.entrada ? (
                       <Link href={`/estoque/entradas/${m.entrada.id}`} title={m.entrada.fornecedor ?? undefined}>
                         {m.entrada.numero ? `Nº ${m.entrada.numero}` : "à mão"}

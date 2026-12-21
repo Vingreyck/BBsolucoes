@@ -318,6 +318,21 @@ async function main() {
     confere(usou.registrados === 3 && (await saldo(modulo!.id)) === antes - 10 && (await saldo(inversor!.id)) === 3, "“usar o previsto” registra o que tem item e desconta", usou);
     const porObra = await movimentos(empresa.id, { clienteId: cliente.id });
     confere(porObra.some((x) => x.ordemServico?.id === inst.id && x.projeto?.id === projeto.id), "a baixa da instalação fica ligada à obra (projeto)");
+
+    // ------------------------------------------------------------ o papel estoque
+    console.log("\nPapel estoque");
+    const [doEstoque] = await db
+      .insert(schema.usuario)
+      .values({ empresaId: empresa.id, nome: "Teste estoque papel", email: `${marca}-estoque@teste.invalid`, cpf: "90000000099", senhaHash: "x", papel: "estoque", ativo: true, aprovadoEm: new Date() })
+      .returning({ id: schema.usuario.id });
+    await recusa(
+      criarOs(gestao, { clienteId: cliente.id, tipo: "corretiva", prioridade: "normal", descricao: "x", responsavelId: doEstoque.id }),
+      "OS não vai para quem é do estoque",
+      "validacao",
+    );
+    await recusa(executarAcao(gestao, inst.id, { tipo: "atribuir", responsavelId: doEstoque.id }), "nem por troca de responsável", "validacao");
+    const contou = await lancarContagem({ id: doEstoque.id, empresaId: empresa.id }, { origem: "app", linhas: [{ itemId: grampo!.id, contado: 10 }] });
+    confere(contou.itens === 1, "quem é do estoque lança a contagem");
   } finally {
     // Apaga na ordem das ligações: livro e material antes dos itens.
     await db.delete(schema.movimentoEstoque).where(eq(schema.movimentoEstoque.empresaId, empresa.id));

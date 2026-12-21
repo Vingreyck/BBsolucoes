@@ -39,7 +39,10 @@ export default async function ContagemPagina({ searchParams }: { searchParams: P
           {itens.length === 0 ? (
             <p className="nota">O estoque ainda não tem itens. Cadastre pela planilha ou pelas notas antigas (Nova entrada → Carga inicial).</p>
           ) : (
-            <Contagem itens={itens.map((i) => ({ id: i.id, nome: i.nome, unidade: i.unidade, saldo: i.saldo, codigo: i.codigo, ean: i.ean }))} />
+            <Contagem
+              usuarioId={usuario.id}
+              itens={itens.map((i) => ({ id: i.id, nome: i.nome, unidade: i.unidade, saldo: i.saldo, codigo: i.codigo, ean: i.ean }))}
+            />
           )}
         </Cartao>
       </div>

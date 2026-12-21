@@ -31,6 +31,11 @@ export interface Ator {
 const GESTAO_WEB = new Set(["adm", "engenheiro", "vendedor"]);
 const SEM_OS = new Set(["estoque"]);
 
+/** O papel recebe e abre OS? O estoque não. */
+export function temOs(papel: string): boolean {
+  return !SEM_OS.has(papel);
+}
+
 export function ehGestaoWeb(papel: string): boolean {
   return GESTAO_WEB.has(papel);
 }

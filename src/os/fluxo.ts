@@ -11,7 +11,7 @@ import { ETAPA_DA_OS, ETAPA_ESPERA_VISTORIA, moverNaEsteira } from "@/projeto/es
 import { avisarOs, type MotivoAviso } from "@/push/avisos";
 import { publicar } from "@/rastreamento/hub";
 
-import { ErroOs, podeExecutar, type Ator } from "./acesso";
+import { ErroOs, podeExecutar, temOs, type Ator } from "./acesso";
 import { modeloDoTipo, prazoDaOs } from "./modelos";
 import { relogioAgora, relogioDe } from "./relogio";
 import {
@@ -256,9 +256,11 @@ async function usuarioDaEmpresa(tx: Transacao | typeof db, empresaId: string, id
       eq(schema.usuario.empresaId, empresaId),
       eq(schema.usuario.ativo, true),
     ),
-    columns: { id: true, nome: true },
+    columns: { id: true, nome: true, papel: true },
   });
   if (!u) throw new ErroOs("validacao", "Responsável não encontrado ou desativado.");
+  // O estoque não entra na OS (conta a loja no app, mas não recebe OS).
+  if (!temOs(u.papel)) throw new ErroOs("validacao", `${u.nome} é do estoque e não recebe ordem de serviço.`);
   return u;
 }
 

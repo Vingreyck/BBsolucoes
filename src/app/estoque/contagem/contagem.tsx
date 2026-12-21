@@ -29,7 +29,6 @@ interface Rascunho {
   contados: Contado[];
 }
 
-const CHAVE = "selebi-contagem";
 
 function novoRascunho(): Rascunho {
   return { idCliente: crypto.randomUUID(), contados: [] };
@@ -55,7 +54,9 @@ function Enviar({ total }: { total: number }) {
  * O que foi contado fica guardado neste navegador até fechar: a contagem da
  * loja inteira pode levar a tarde.
  */
-export function Contagem({ itens }: { itens: ItemDaContagem[] }) {
+export function Contagem({ itens, usuarioId }: { itens: ItemDaContagem[]; usuarioId: string }) {
+  // Por pessoa: no computador da loja, a contagem de um não aparece para o outro.
+  const CHAVE = `selebi-contagem-${usuarioId}`;
   const [rascunho, setRascunho] = useState<Rascunho | null>(null);
   const [leitura, setLeitura] = useState("");
   const [recado, setRecado] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
