@@ -6,7 +6,7 @@ export const SITUACAO_ENTRADA: Record<string, { rotulo: string; classe: string }
   desfeita: { rotulo: "desfeita", classe: "st-cancelada" },
 };
 
-export const LEITURA_ROTULO: Record<string, string> = { xml: "XML", ia: "lida pela Groq", manual: "à mão", planilha: "planilha" };
+export const LEITURA_ROTULO: Record<string, string> = { xml: "XML", ia: "lida pela IA", manual: "à mão", planilha: "planilha" };
 
 export const ORIGEM_ROTULO: Record<string, string> = { lista: "lista da nota", observacao: "observação", pedido: "pedido", planilha: "planilha" };
 

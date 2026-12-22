@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
 export default async function NovaEntrada({ searchParams }: { searchParams: Promise<{ erro?: string }> }) {
   const usuario = await exigirEstoque();
   const { erro } = await searchParams;
-  const groq = leituraLigada();
+  const ia = leituraLigada();
   const drive = driveConfigurado();
   const itens = (await itensComSaldo(usuario.empresaId)).filter((i) => i.ativo);
 
@@ -56,7 +56,7 @@ export default async function NovaEntrada({ searchParams }: { searchParams: Prom
               </div>
             </header>
 
-            <EnvioDeDocumentos groq={groq} />
+            <EnvioDeDocumentos ia={ia} />
 
             <ul className="es-dicas">
               <li>
@@ -71,9 +71,9 @@ export default async function NovaEntrada({ searchParams }: { searchParams: Prom
               </li>
             </ul>
 
-            {!groq && (
+            {!ia && (
               <p className="es-desligado">
-                A leitura de foto e PDF está desligada (falta GROQ_API_KEY no servidor). O XML é lido normalmente; foto e PDF abrem a
+                A leitura de foto e PDF está desligada (falta ANTHROPIC_API_KEY no servidor). O XML é lido normalmente; foto e PDF abrem a
                 conferência em branco.
               </p>
             )}

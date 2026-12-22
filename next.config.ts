@@ -17,11 +17,8 @@ const nextConfig: NextConfig = {
    */
   serverExternalPackages: [
     "@react-pdf/renderer",
-    // O texto e a imagem da primeira página do PDF da conta de luz (proposta):
-    // o pdf.js dentro do unpdf usa `import.meta` de um jeito que o empacotador
-    // do Next não entende, e o canvas é binário nativo (o do Linux vem pelo
-    // `npm ci` do Docker).
-    "unpdf",
+    // O canvas encolhe a foto grande antes de ir para a IA (`ia/claude.ts`): é
+    // binário nativo, e o do Linux vem pelo `npm ci` do Docker.
     "@napi-rs/canvas",
   ],
 

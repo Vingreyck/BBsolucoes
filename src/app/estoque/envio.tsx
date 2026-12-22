@@ -125,7 +125,7 @@ function Enviar({ pronto }: { pronto: boolean }) {
  * A nota fiscal e o pedido, cada um na sua área de soltar. Basta um dos dois;
  * mandando os dois, o que repete começa desmarcado na conferência.
  */
-export function EnvioDeDocumentos({ groq }: { groq: boolean }) {
+export function EnvioDeDocumentos({ ia }: { ia: boolean }) {
   const [nota, setNota] = useState(false);
   const [pedido, setPedido] = useState(false);
   return (
@@ -134,7 +134,7 @@ export function EnvioDeDocumentos({ groq }: { groq: boolean }) {
         <Soltar
           nome="nota"
           titulo="Nota fiscal"
-          dica={groq ? "XML, PDF (DANFE) ou foto. Solte aqui ou clique." : "XML da NF-e. Solte aqui ou clique."}
+          dica={ia ? "XML, PDF (DANFE) ou foto. Solte aqui ou clique." : "XML da NF-e. Solte aqui ou clique."}
           aceita=".xml,text/xml,application/xml,application/pdf,image/jpeg,image/png,image/webp"
           icone={<Receipt size={20} />}
           aoMudar={setNota}

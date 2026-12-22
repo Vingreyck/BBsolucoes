@@ -34,7 +34,7 @@ import { CHAVE, XML_KIT } from "./testar-estoque";
  * entrada à mão e a nota do kit em XML, registra material na OS pelo "app",
  * corrige, tira, cancela, reabre, desfaz a entrada e ajusta a contagem —
  * conferindo o saldo a cada passo. Apaga tudo no fim, dê certo ou errado. Não
- * toca o Drive nem a Groq (o XML é lido sem IA).
+ * toca o Drive nem a IA (o XML é lido sem ela).
  */
 
 let falhas = 0;
@@ -130,7 +130,7 @@ async function main() {
     // ------------------------------------------------------------ nota do kit (XML)
     console.log("\nNota do kit em XML");
     const lida = await lerDocumentoDeEntrada(new TextEncoder().encode(XML_KIT), "application/xml", "nota");
-    confere("lido" in lida, "o XML é lido sem a Groq");
+    confere("lido" in lida, "o XML é lido sem a IA");
     if (!("lido" in lida)) throw new Error("XML não leu");
     const [rascunho] = await db
       .insert(schema.entradaEstoque)

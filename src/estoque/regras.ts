@@ -339,7 +339,7 @@ export function juntarItensDaNota(itens: ItemDaNota[], observacao: string | null
 
 /**
  * A mesma junção quando os itens da observação já vieram separados (pela
- * Groq, na foto ou no PDF). `resumoDoKit` é a leitura dizendo que aquele item
+ * IA, na foto ou no PDF). `resumoDoKit` é a leitura dizendo que aquele item
  * da lista é o kit cujos componentes estão no texto.
  */
 export function juntarListaEObservacao(
