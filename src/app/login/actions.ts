@@ -6,8 +6,6 @@ import { redirect } from "next/navigation";
 
 import { cpfValido, normalizarCpf } from "@/auth/cpf";
 import { HASH_FANTASMA, verificarSenha } from "@/auth/senha";
-import { abrirDesafio, dispositivoConhecido, mfaAtivo, rotuloDoDispositivo } from "@/auth/mfa";
-import { dispositivoGuardado, guardarDesafio } from "@/auth/mfa-web";
 import { criarSessao, encerrarSessao } from "@/auth/sessao";
 import { consumir, MINUTO, zerar } from "@/app-movel/limitador";
 import { db } from "@/db";
@@ -105,36 +103,6 @@ export async function entrar(dados: FormData): Promise<void> {
   if (!encontrado.ativo) redirect("/login?erro=desativada");
 
   zerar(chaveConta);
-
-  /**
-   * Senha certa. Falta o segundo fator — o código do aplicativo autenticador:
-   *
-   * - aparelho que já provou o código e ainda está nos 30 dias: entra direto;
-   * - qualquer outro (aparelho novo, mais de 30 dias, ou quem ainda não
-   *   cadastrou o aplicativo): abre um desafio e vai para a tela do código.
-   */
-  if (mfaAtivo()) {
-    const conhecido = await dispositivoConhecido(encontrado.id, await dispositivoGuardado(encontrado.id));
-    if (conhecido) {
-      await criarSessao(encontrado.id, { mfaValidaAte: conhecido.expiraEm });
-      registrarSeguranca("login_ok", { origem: "web", ip, usuarioId: encontrado.id, detalhe: "aparelho conhecido" });
-      redirect("/");
-    }
-    const agente = (await headers()).get("user-agent");
-    const { token } = await abrirDesafio({
-      usuarioId: encontrado.id,
-      origem: "web",
-      dispositivo: rotuloDoDispositivo(agente),
-    });
-    await guardarDesafio(token);
-    registrarSeguranca("mfa_pedido", {
-      origem: "web",
-      ip,
-      usuarioId: encontrado.id,
-      detalhe: encontrado.mfaSegredo ? "aparelho novo ou 30 dias vencidos" : "primeiro cadastro do aplicativo",
-    });
-    redirect("/login/mfa");
-  }
 
   await criarSessao(encontrado.id);
   registrarSeguranca("login_ok", { origem: "web", ip, usuarioId: encontrado.id });

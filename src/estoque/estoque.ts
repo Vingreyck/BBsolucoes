@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import type { LinhaDaEntrada, ModoDaEntrada } from "@/db/schema/estoque";
@@ -25,6 +25,11 @@ import {
  */
 
 type Transacao = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** O número que veio do app (já número) ou da tela (texto digitado). */
+function numeroSolto(v: unknown): number | null {
+  return typeof v === "number" ? numeroBr(v) : numeroBr(String(v ?? ""));
+}
 
 /** Quem vê e lança o estoque. O papel "estoque" existe desde o começo esperando esta tela. */
 const PAPEIS_ESTOQUE = new Set(["adm", "estoque", "engenheiro"]);
@@ -187,7 +192,15 @@ export async function ajustarSaldo(quem: QuemLanca, itemId: string, contado: num
 export async function salvarItem(
   quem: QuemLanca,
   itemId: string,
-  dados: { nome?: string; unidade?: string; minimo?: number | null; modeloId?: string | null; ativo?: boolean; ean?: string | null },
+  dados: {
+    nome?: string;
+    unidade?: string;
+    minimo?: number | null;
+    modeloId?: string | null;
+    ativo?: boolean;
+    ean?: string | null;
+    custo?: number | null;
+  },
 ): Promise<void> {
   await db.transaction(async (tx) => {
     const item = await itemDaEmpresa(tx, quem.empresaId, itemId);
@@ -208,6 +221,7 @@ export async function salvarItem(
     if (dados.unidade !== undefined) campos.unidade = normalizarUnidade(dados.unidade);
     if (dados.minimo !== undefined) campos.minimo = dados.minimo === null ? null : String(arredondar(dados.minimo));
     if (dados.ativo !== undefined) campos.ativo = dados.ativo;
+    if (dados.custo !== undefined) campos.custo = dados.custo === null ? null : String(dados.custo);
     if (dados.ean !== undefined) {
       if (!dados.ean?.trim()) campos.ean = null;
       else {
@@ -232,6 +246,27 @@ export async function salvarItem(
       campos.modeloEquipamentoId = dados.modeloId || null;
     }
     if (Object.keys(campos).length) await tx.update(schema.itemEstoque).set(campos).where(eq(schema.itemEstoque.id, item.id));
+  });
+}
+
+/** O valor unitário de vários itens de uma vez. Nulo apaga o valor. Devolve quantos itens mudaram. */
+export async function salvarValores(quem: QuemLanca, valores: { itemId: string; custo: number | null }[]): Promise<number> {
+  const validos = valores
+    .filter((v) => /^[0-9a-f-]{36}$/i.test(v.itemId))
+    // Sempre na mesma ordem: duas pessoas salvando juntas não travam uma à outra.
+    .sort((a, b) => a.itemId.localeCompare(b.itemId));
+  if (!validos.length) return 0;
+  return db.transaction(async (tx) => {
+    let mudaram = 0;
+    for (const v of validos) {
+      const r = await tx
+        .update(schema.itemEstoque)
+        .set({ custo: v.custo === null ? null : String(v.custo) })
+        .where(and(eq(schema.itemEstoque.id, v.itemId), eq(schema.itemEstoque.empresaId, quem.empresaId)))
+        .returning({ id: schema.itemEstoque.id });
+      mudaram += r.length;
+    }
+    return mudaram;
   });
 }
 
@@ -355,7 +390,7 @@ export async function lancarEntrada(
       const modo = entrada.modo;
       // Soma pede quantidade maior que zero; "define" aceita zero (não tem mais); cadastro ignora.
       for (const l of marcadas) {
-        const q = modo === "define" ? numeroBr(String(l.quantidade ?? "")) : quantidadeValida(l.quantidade);
+        const q = modo === "define" ? numeroSolto(l.quantidade) : quantidadeValida(l.quantidade);
         if (modo !== "cadastro" && (q === null || q < 0)) throw new ErroEstoque(`Quantidade inválida em "${l.descricao || "linha sem nome"}".`);
       }
       const observacao = [cabecalho.numero ? `Nota/pedido ${cabecalho.numero}` : null, cabecalho.fornecedor].filter(Boolean).join(" · ") || null;
@@ -365,7 +400,7 @@ export async function lancarEntrada(
       const finais: LinhaDaEntrada[] = [];
       for (const l of linhas) {
         const quantidade =
-          modo === "define" ? arredondar(Math.max(0, numeroBr(String(l.quantidade ?? "")) ?? 0)) : (quantidadeValida(l.quantidade) ?? 0);
+          modo === "define" ? arredondar(Math.max(0, numeroSolto(l.quantidade) ?? 0)) : (quantidadeValida(l.quantidade) ?? 0);
         let itemId: string | null = null;
         if (l.entra) {
           if (l.itemId) {
@@ -382,16 +417,23 @@ export async function lancarEntrada(
               custo: l.valorUnitario,
             });
           }
-          // Item existente: guarda o código de barras e o custo que vieram agora.
-          const extra: Partial<typeof schema.itemEstoque.$inferInsert> = {};
-          const ean = eanValido(l.ean);
-          if (ean) extra.ean = ean;
-          if (l.valorUnitario !== null && l.valorUnitario >= 0) extra.custo = String(l.valorUnitario);
-          if (l.itemId && Object.keys(extra).length) {
-            await tx
-              .update(schema.itemEstoque)
-              .set(extra)
-              .where(and(eq(schema.itemEstoque.id, itemId), ean ? sql`${schema.itemEstoque.ean} is null or ${schema.itemEstoque.ean} = ${ean}` : undefined));
+          // Item existente: o valor que veio agora vale; o código de barras só entra
+          // em item que ainda não tem, e se nenhum outro da empresa já o usa.
+          if (l.itemId && l.valorUnitario !== null && l.valorUnitario >= 0) {
+            await tx.update(schema.itemEstoque).set({ custo: String(l.valorUnitario) }).where(eq(schema.itemEstoque.id, itemId));
+          }
+          const ean = l.itemId ? eanValido(l.ean) : null;
+          if (ean) {
+            const dono = await tx.query.itemEstoque.findFirst({
+              where: and(eq(schema.itemEstoque.empresaId, quem.empresaId), eq(schema.itemEstoque.ean, ean)),
+              columns: { id: true },
+            });
+            if (!dono) {
+              await tx
+                .update(schema.itemEstoque)
+                .set({ ean })
+                .where(and(eq(schema.itemEstoque.id, itemId), isNull(schema.itemEstoque.ean)));
+            }
           }
           if (modo === "soma") {
             await tx.insert(schema.movimentoEstoque).values({
@@ -739,7 +781,7 @@ export async function lancarContagem(
   const contados = new Map<string, number>();
   const eans = new Map<string, string>();
   for (const l of nova.linhas) {
-    const n = numeroBr(String(l.contado ?? ""));
+    const n = numeroSolto(l.contado);
     if (!l.itemId || n === null) continue;
     if (n < 0 || n > 1_000_000) throw new ErroEstoque("Quantidade contada inválida (zero ou mais).");
     // O mesmo item contado em dois lugares da loja soma.

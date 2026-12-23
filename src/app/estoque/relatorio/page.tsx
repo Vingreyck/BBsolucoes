@@ -1,8 +1,8 @@
-import { FileDown, Search } from "lucide-react";
+import { FileDown, Search, Tags } from "lucide-react";
 import Link from "next/link";
 
 import { exigirEstoque } from "@/estoque/acesso";
-import { diaBr, diaDe, filtrarPosicao, periodoDe, somarDias } from "@/estoque/analise";
+import { diaBr, diaDe, filtrarPosicao, periodoDe, somarDias, valorDosProdutos } from "@/estoque/analise";
 import { quantidadeLegivel } from "@/estoque/regras";
 import { relatorioDeSaldo } from "@/estoque/relatorios";
 import { formatarInstante } from "@/os/relogio";
@@ -43,8 +43,7 @@ export default async function RelatorioDeSaldo({
   const atuais = { de, ate, item: item?.id, q: busca || undefined, mexeu: soMexeu ? "1" : undefined };
   const umDia = de === ate;
   const titulo = umDia ? (ate === hoje ? "hoje" : diaBr(ate)) : `${diaBr(de)} a ${diaBr(ate)}`;
-  const valor = linhas.reduce((t, l) => t + (l.valor ?? 0), 0);
-  const semCusto = linhas.filter((l) => l.valor === null && l.final !== 0).length;
+  const { total, semValor } = valorDosProdutos(linhas);
   const atalhos = [
     { rotulo: "Hoje", de: hoje, ate: hoje },
     { rotulo: "Ontem", de: somarDias(hoje, -1), ate: somarDias(hoje, -1) },
@@ -57,12 +56,17 @@ export default async function RelatorioDeSaldo({
       <Cabecalho
         trilha={[{ href: "/estoque", rotulo: "Estoque" }]}
         titulo="Relatório de saldo"
-        meta="Quanto tinha de cada item em qualquer dia: saldo antes, o que entrou, o que saiu e o saldo no fim."
+        meta="Quanto tinha de cada item em qualquer dia, e quanto vale: saldo antes, o que entrou, o que saiu, o saldo no fim e o valor."
         acoes={
-          // Botão do próprio filtro: leva as datas que estão na tela, mesmo sem clicar em "Ver".
-          <button type="submit" form="filtro-saldo" formAction="/estoque/relatorio/pdf" formTarget="_blank" name="mov" value="1" className="botao">
-            <FileDown size={15} aria-hidden /> Baixar PDF
-          </button>
+          <>
+            <Link href="/estoque/valores" className="botao secundario">
+              <Tags size={15} aria-hidden /> Valores dos itens
+            </Link>
+            {/* Botão do próprio filtro: leva as datas que estão na tela, mesmo sem clicar em "Ver". */}
+            <button type="submit" form="filtro-saldo" formAction="/estoque/relatorio/pdf" formTarget="_blank" name="mov" value="1" className="botao">
+              <FileDown size={15} aria-hidden /> Baixar PDF
+            </button>
+          </>
         }
       />
 
@@ -77,7 +81,7 @@ export default async function RelatorioDeSaldo({
               <span className="lista-barra-rotulo">Até</span>
               <input className="es-campo" type="date" name="ate" defaultValue={ate} max={hoje} />
             </label>
-            <select name="item" defaultValue={item?.id ?? ""} aria-label="Item">
+            <select name="item" className="rel-escolha" defaultValue={item?.id ?? ""} aria-label="Item">
               <option value="">Todos os itens</option>
               {relatorio.itens.map((i) => (
                 <option key={i.id} value={i.id}>
@@ -122,36 +126,48 @@ export default async function RelatorioDeSaldo({
                       <th className="num">{umDia ? "Antes" : `Em ${diaBr(somarDias(de, -1)).slice(0, 5)}`}</th>
                       <th className="num">Entrou</th>
                       <th className="num">Saiu</th>
-                      <th className="num">Ajuste</th>
+                      <th className="num">Valor unitário</th>
                       <th className="num">Saldo</th>
+                      <th className="num">Valor total</th>
                     </tr>
                   </thead>
                   <tbody>
                     {pagina.itens.map((l) => (
                       <tr key={l.item.id}>
-                        <td>
+                        <td className="rel-nome">
                           <Link href={endereco("/estoque/relatorio", { de: somarDias(ate, -29), ate, item: l.item.id })} className="es-item-link">
                             {l.item.nome}
                           </Link>{" "}
                           <span className="fraco">{l.item.unidade}</span>
+                          {l.ajuste !== 0 && (
+                            <small className="rel-ajuste">
+                              ajuste de {l.ajuste > 0 ? "+" : ""}
+                              {quantidadeLegivel(l.ajuste)}
+                            </small>
+                          )}
                         </td>
                         <td className="num fraco">{quantidadeLegivel(l.anterior)}</td>
                         <td className="num">{q(l.entrou)}</td>
                         <td className="num">{q(l.saiu)}</td>
-                        <td className="num">{q(l.ajuste)}</td>
+                        <td className="num fraco">{l.item.custo === null ? "—" : dinheiro(l.item.custo)}</td>
                         <td className={`num ${l.final < 0 ? "ruim" : "forte"}`}>{quantidadeLegivel(l.final)}</td>
+                        <td className={`num ${l.final < 0 ? "ruim" : ""}`}>{l.valor === null ? "—" : dinheiro(l.valor)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
               <Paginacao {...pagina} href={(n) => endereco("/estoque/relatorio", atuais, { pagina: n })} />
-              {valor !== 0 && (
-                <p className="rel-rodape">
-                  Valor do saldo pelo último custo de cada item: <strong>{dinheiro(valor)}</strong>
-                  {semCusto ? ` (${semCusto} sem custo no cadastro)` : ""}
-                </p>
-              )}
+              <p className="rel-rodape">
+                Valor total dos produtos: <strong>{dinheiro(total)}</strong>
+                {semValor > 0 && (
+                  <>
+                    {" "}
+                    · {semValor === 1 ? "1 item com saldo está" : `${semValor} itens com saldo estão`} sem valor e fora da soma.{" "}
+                    <Link href="/estoque/valores">Preencher</Link>
+                  </>
+                )}
+              </p>
             </>
           )}
         </section>
@@ -213,8 +229,8 @@ export default async function RelatorioDeSaldo({
                     {paginaMov.itens.map((m, i) => (
                       <tr key={i}>
                         <td className="fraco">{formatarInstante(m.criadoEm, false)}</td>
-                        <td>{nomes.get(m.itemId)?.nome}</td>
-                        <td>{[m.oQue, m.para].filter(Boolean).join(" · ")}</td>
+                        <td className="rel-nome">{nomes.get(m.itemId)?.nome}</td>
+                        <td className="rel-nome">{[m.oQue, m.para].filter(Boolean).join(" · ")}</td>
                         <td className="fraco">{m.quem ?? "Selebi"}</td>
                         <td className={`num ${m.quantidade < 0 ? "" : "forte"}`}>
                           {m.quantidade > 0 ? "+" : ""}

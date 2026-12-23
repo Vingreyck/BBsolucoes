@@ -3,7 +3,15 @@ import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE_SESSAO } from "@/auth/constantes";
 
 /** Telas de quem ainda não entrou. */
-const PUBLICAS = new Set(["/login", "/login/mfa", "/solicitar-acesso", "/privacidade", "/excluir-conta"]);
+const PUBLICAS = new Set(["/login", "/solicitar-acesso", "/privacidade", "/excluir-conta"]);
+
+/**
+ * O acompanhamento do cliente: abre pelo link do WhatsApp, sem login. Quem vale
+ * é a chave do link, que a página confere no banco. Os outros links públicos
+ * (`/r/…`) nem passam por aqui; este passa porque é página, e não PDF, e precisa
+ * da política de conteúdo.
+ */
+const POR_LINK = "/acompanhar/";
 
 /**
  * A política de conteúdo (CSP): a lista do que o navegador pode carregar e
@@ -73,14 +81,21 @@ function sortearNonce(): string {
 export function middleware(requisicao: NextRequest) {
   const { pathname } = requisicao.nextUrl;
   const temCookie = requisicao.cookies.has(COOKIE_SESSAO);
+  const porLink = pathname.startsWith(POR_LINK);
 
-  if (!temCookie && !PUBLICAS.has(pathname)) {
+  if (!temCookie && !porLink && !PUBLICAS.has(pathname)) {
     const destino = new URL("/login", requisicao.url);
     return NextResponse.redirect(destino);
   }
 
+  // Avisa o `layout.tsx` para não desenhar o menu em volta, mesmo se quem abriu o
+  // link for da equipe. O que vier de fora com este nome não vale.
+  const cabecalhos = new Headers(requisicao.headers);
+  cabecalhos.delete("x-pagina-publica");
+  if (porLink) cabecalhos.set("x-pagina-publica", "1");
+
   const modo = process.env.CSP_MODO?.trim().toLowerCase();
-  if (modo === "desligado") return NextResponse.next();
+  if (modo === "desligado") return NextResponse.next({ request: { headers: cabecalhos } });
 
   const nonce = sortearNonce();
   const https = requisicao.headers.get("x-forwarded-proto") === "https" || requisicao.nextUrl.protocol === "https:";
@@ -89,7 +104,6 @@ export function middleware(requisicao: NextRequest) {
 
   // O Next lê a política **do pedido** para pôr o mesmo nonce nos scripts que
   // ele escreve; o `x-nonce` é para o nosso script do menu, em `layout.tsx`.
-  const cabecalhos = new Headers(requisicao.headers);
   cabecalhos.set("x-nonce", nonce);
   cabecalhos.set(cabecalho, csp);
 
@@ -118,9 +132,10 @@ export const config = {
    * `api/csp` recebe do navegador o aviso do que a política de conteúdo
    * barrou — inclusive na tela de login, de quem ainda não tem sessão.
    *
-   * `r/` é o relatório da OS que vai para o cliente pelo WhatsApp. Ele não tem
-   * login no Selebi: quem abre é quem recebeu o link, e a rota confere a chave
-   * longa e aleatória do link no banco.
+   * `r/` é o que vai para o cliente pelo WhatsApp: relatório da OS, contrato,
+   * proposta. Ele não tem login no Selebi: quem abre é quem recebeu o link, e a
+   * rota confere a chave longa e aleatória do link no banco. É também por ali
+   * (`r/a/`) que chega o documento que ele manda pelo acompanhamento.
    *
    * `privacidade` e `excluir-conta` são páginas públicas (as lojas exigem), mas
    * passam por aqui para receber a política de conteúdo como as outras.

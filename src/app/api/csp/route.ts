@@ -1,5 +1,6 @@
 import { ipDe, lerCorpo } from "@/app-movel/http";
 import { consumir, MINUTO } from "@/app-movel/limitador";
+import { semChaveDoLink } from "@/sistema/seguranca";
 
 export const dynamic = "force-dynamic";
 
@@ -23,13 +24,13 @@ const DE_EXTENSAO = /^(chrome|moz|safari|safari-web)-extension:|^(webkit-masked-
 const linha = (v: unknown, maximo = 300) =>
   typeof v === "string" ? v.replace(/[\r\n\t]+/g, " ").slice(0, maximo) : "";
 
-/** Só o caminho: o endereço inteiro pode trazer o token de um link público. */
+/** Só o caminho, e sem a chave dos links públicos. */
 function caminho(v: unknown): string {
   const texto = linha(v, 600);
   try {
-    return new URL(texto).pathname.slice(0, 200);
+    return semChaveDoLink(new URL(texto).pathname).slice(0, 200);
   } catch {
-    return texto.split("?")[0].slice(0, 200);
+    return semChaveDoLink(texto.split("?")[0]).slice(0, 200);
   }
 }
 
@@ -59,9 +60,9 @@ export async function POST(req: Request) {
   console.warn(
     JSON.stringify({
       csp: linha(r["effective-directive"] ?? r.effectiveDirective ?? r["violated-directive"], 80),
-      bloqueado: bloqueado.startsWith("http") ? bloqueado.split("?")[0] : bloqueado,
+      bloqueado: bloqueado.startsWith("http") ? semChaveDoLink(bloqueado.split("?")[0]) : bloqueado,
       pagina: caminho(r["document-uri"] ?? r.documentURL),
-      origem: origem.split("?")[0],
+      origem: semChaveDoLink(origem.split("?")[0]),
       linha: Number(r["line-number"] ?? r.lineNumber) || undefined,
       modo: linha(r.disposition, 10) || undefined,
       amostra: linha(r["script-sample"] ?? r.sample, 80) || undefined,

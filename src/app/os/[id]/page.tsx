@@ -31,13 +31,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { datasIsoNoTexto } from "@/datas";
+import { linkWhatsapp, numeroWhatsapp } from "@/documentos/cobranca";
 import { materiaisDasOs } from "@/estoque/baixa";
 import { previstosDasOs } from "@/estoque/previsto";
 import { itensComSaldo } from "@/estoque/estoque";
 import { quantidadeLegivel } from "@/estoque/regras";
 import { ErroOs, exigirAtorWeb, podeExecutar } from "@/os/acesso";
+import { avisosDaVisita } from "@/os/aviso-cliente";
 import { carregarOs, comentariosDaOs, nomeDeQuemRecebe, quemUsaOApp, tempoEmCampo } from "@/os/consultas";
 import { destinoDaOs, linkDaRota } from "@/os/destino";
+import { mensagemACaminho, mensagemDaVisita } from "@/os/mensagem-visita";
 import {
   formatarDuracao,
   formatarInstante,
@@ -57,6 +60,7 @@ import {
   STATUS_ROTULO,
   TIPO_ROTULO,
 } from "@/os/tipos";
+import { enderecoDoPortal, garantirPortais } from "@/portal/portal";
 
 import {
   abrirRetornoAction,
@@ -64,6 +68,7 @@ import {
   agendarOsAction,
   agendarVisitaDeVoltaAction,
   anexarAction,
+  avisarClienteAction,
   comentarOsAction,
   corrigirMaterialAction,
   usarPrevistoAction,
@@ -73,6 +78,7 @@ import {
   renovarLinkAction,
 } from "../actions";
 import { Cabecalho, Caminho, Cartao, Dados } from "../../_ui";
+import { BotaoWhatsapp } from "../../_ui/botao-whatsapp";
 import { EscolherPessoa } from "../../_ui/escolher-pessoa";
 import { iniciais } from "../../formatar";
 import { BotaoDialogo, MenuAcoes, type AcaoDoMenu } from "./acoes";
@@ -81,17 +87,8 @@ import Trajeto from "./trajeto";
 
 export const dynamic = "force-dynamic";
 
-
 function soDigitos(t: string | null | undefined): string {
   return (t ?? "").replace(/\D/g, "");
-}
-
-/** Número com DDI para o wa.me: 11 dígitos de celular brasileiro viram 55… */
-function whatsapp(telefone: string | null | undefined): string | null {
-  const d = soDigitos(telefone);
-  if (d.length === 10 || d.length === 11) return `55${d}`;
-  if (d.length >= 12) return d;
-  return null;
 }
 
 export default async function DetalheOs({
@@ -170,11 +167,26 @@ export default async function DetalheOs({
   const host = h.get("x-forwarded-host") ?? h.get("host") ?? "";
   const protocolo = h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
   const linkPublico = os.relatorioToken ? `${protocolo}://${host}/r/${os.relatorioToken}` : null;
-  const wa = whatsapp(os.cliente.telefone);
+  const wa = numeroWhatsapp(os.cliente.telefone);
   const primeiroNome = os.cliente.nome.split(" ")[0];
   const mensagemWa = linkPublico
     ? `Olá, ${primeiroNome}! Segue o relatório do atendimento (OS ${numeroOs(os.numero)}) da ${os.empresa.nome}: ${linkPublico}`
     : "";
+
+  // O aviso da visita: antes, para confirmar que tem alguém no local; depois, que o técnico saiu.
+  const visita = { cliente: os.cliente, empresa: os.empresa.nome, tipo: os.tipo, tecnico: os.responsavel?.nome ?? null };
+  const diaMarcado = os.status === "agendada" ? os.agendadaPara : null;
+  let linkDoAviso: string | null = null;
+  let avisadoEm: Date | null = null;
+  if (wa && os.status === "em_deslocamento") linkDoAviso = linkWhatsapp(wa, mensagemACaminho(visita));
+  if (wa && diaMarcado && diaMarcado.toISOString().slice(0, 10) >= agora.toISOString().slice(0, 10)) {
+    // O link do acompanhamento abre os papéis do cliente: só a gestão manda.
+    const portal =
+      gestao && os.projetoId ? (await garantirPortais(ator.empresaId, [os.projetoId], ator.id)).get(os.projetoId) : undefined;
+    const link = portal ? enderecoDoPortal(`${protocolo}://${host}`, portal.token) : null;
+    linkDoAviso = linkWhatsapp(wa, mensagemDaVisita({ ...visita, agendadaPara: diaMarcado, link }, agora));
+    avisadoEm = (await avisosDaVisita([os])).get(os.id) ?? null;
+  }
 
   const endereco = [
     [os.cliente.logradouro, os.cliente.numero].filter(Boolean).join(", "),
@@ -514,7 +526,14 @@ export default async function DetalheOs({
                 Agendada para {os.agendadaPara ? formatarRelogio(os.agendadaPara) : "—"}
                 {os.responsavel ? ` com ${os.responsavel.nome.split(" ")[0]}` : ""}
               </h2>
-              <p>Ao sair para o cliente, marque a saída: ele acompanha a chegada e o tempo de deslocamento fica registrado.</p>
+              <p>
+                {avisadoEm
+                  ? `O cliente foi avisado deste dia em ${formatarInstante(avisadoEm, false).replace(" ", " às ")}. `
+                  : linkDoAviso
+                    ? "O cliente ainda não foi avisado deste dia. "
+                    : ""}
+                Ao sair para o local, marque a saída: o tempo de deslocamento fica registrado.
+              </p>
             </>
           )}
           {os.status === "em_deslocamento" && (
@@ -629,6 +648,14 @@ export default async function DetalheOs({
                 <MapPinned size={15} aria-hidden /> Cheguei: iniciar atendimento
               </button>
             </form>
+          )}
+          {linkDoAviso && (
+            <BotaoWhatsapp
+              link={linkDoAviso}
+              rotulo={os.status === "em_deslocamento" ? "Dizer que está a caminho" : avisadoEm ? "Avisar o cliente de novo" : "Avisar o cliente"}
+              classe={avisadoEm ? "botao secundario" : "botao botao-whatsapp"}
+              anotar={os.status === "agendada" ? avisarClienteAction.bind(null, os.id) : undefined}
+            />
           )}
           {os.status === "em_andamento" && executa && (
             <>

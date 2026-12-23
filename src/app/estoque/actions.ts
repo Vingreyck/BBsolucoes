@@ -22,6 +22,7 @@ import {
   lancarAMao,
   lancarEntrada,
   salvarItem,
+  salvarValores,
   type LinhaConferida,
 } from "@/estoque/estoque";
 import { lerDocumentoDeEntrada, tipoDoArquivoDeEntrada, type DocumentoLido, type PapelDoArquivo } from "@/estoque/ler-documento";
@@ -35,6 +36,7 @@ import {
   normalizarUnidade,
   numeroBr,
   sugerirItem,
+  valorEmReais,
   type NotaLida,
 } from "@/estoque/regras";
 
@@ -75,6 +77,8 @@ function revalidar(): void {
   revalidatePath("/estoque");
   revalidatePath("/estoque/entradas");
   revalidatePath("/estoque/movimentos");
+  revalidatePath("/estoque/relatorio");
+  revalidatePath("/estoque/valores");
 }
 
 // ------------------------------------------------------------------ entrada por anexo
@@ -357,6 +361,9 @@ export async function salvarItemAction(itemId: string, form: FormData): Promise<
     const minimoTexto = texto(form, "minimo", 20);
     const minimo = minimoTexto ? numeroBr(minimoTexto) : null;
     if (minimoTexto && (minimo === null || minimo < 0)) throw new ErroEstoque("O mínimo precisa ser um número (zero ou mais).");
+    const valorTexto = texto(form, "valor", 20);
+    const custo = valorTexto ? valorEmReais(valorTexto) : null;
+    if (valorTexto && custo === null) throw new ErroEstoque("O valor unitário precisa ser em reais, como 12,50.");
     await salvarItem({ id: usuario.id, empresaId: usuario.empresaId }, itemId, {
       nome: texto(form, "nome", 200),
       unidade: texto(form, "unidade", 10),
@@ -364,11 +371,39 @@ export async function salvarItemAction(itemId: string, form: FormData): Promise<
       modeloId: texto(form, "modelo", 40) || null,
       ativo: form.get("ativo") === "on",
       ean: form.has("ean") ? texto(form, "ean", 20) : undefined,
+      custo: form.has("valor") ? custo : undefined,
     });
     return "Item salvo.";
   });
   revalidar();
   voltarParaSaldo(form, m);
+}
+
+/**
+ * Os valores unitários da tela "Valores dos itens", todos de uma vez. Só vai ao
+ * banco o que a pessoa mudou ali: o valor que uma nota trouxe enquanto a tela
+ * estava aberta não volta para o antigo.
+ */
+export async function salvarValoresAction(form: FormData): Promise<void> {
+  const usuario = await exigirEstoque();
+  const mudados: { itemId: string; custo: number | null }[] = [];
+  const errados: string[] = [];
+  for (const [campo, bruto] of form.entries()) {
+    if (!campo.startsWith("valor_") || typeof bruto !== "string") continue;
+    const itemId = campo.slice("valor_".length);
+    const digitado = bruto.trim().slice(0, 30);
+    if (digitado === texto(form, `antes_${itemId}`, 30)) continue;
+    const custo = digitado ? valorEmReais(digitado) : null;
+    if (digitado && custo === null) errados.push(digitado);
+    else mudados.push({ itemId, custo });
+  }
+  const n = await salvarValores({ id: usuario.id, empresaId: usuario.empresaId }, mudados);
+  const salvos = n === 0 ? "Nenhum valor mudou." : n === 1 ? "1 valor salvo." : `${n} valores salvos.`;
+  revalidar();
+  voltarParaSaldo(
+    form,
+    errados.length ? { erro: `${salvos} Fora: “${errados[0]}” não é um valor em reais (escreva como 12,50).` } : { ok: salvos },
+  );
 }
 
 // ------------------------------------------------------------------ carga inicial (rodada 3)

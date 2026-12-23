@@ -111,7 +111,7 @@ export interface LinhaDaPosicao extends Somas {
   anterior: number;
   /** Saldo ao fechar o último dia. */
   final: number;
-  /** Pelo último custo do item; nulo sem custo no cadastro. */
+  /** O saldo vezes o último custo do item, em centavos fechados; nulo sem custo no cadastro. */
   valor: number | null;
 }
 
@@ -136,9 +136,20 @@ export function montarPosicao(
     const final = arredondar(anterior + entrou - saiu + ajuste);
     // Sem movimento nem saldo: fica de fora o que foi criado depois do período ou saiu da lista.
     if (!s && anterior === 0 && (!item.ativo || item.criadoEm >= fim)) continue;
-    linhas.push({ item, anterior, entrou, saiu, ajuste, final, valor: item.custo === null ? null : final * item.custo });
+    linhas.push({ item, anterior, entrou, saiu, ajuste, final, valor: item.custo === null ? null : Math.round(final * item.custo * 100) / 100 });
   }
   return linhas.sort((a, b) => a.item.nome.localeCompare(b.item.nome, "pt-BR"));
+}
+
+/**
+ * O valor dos produtos: a soma da coluna do total, e quantos itens têm saldo mas
+ * ficaram fora da soma por não terem valor no cadastro.
+ */
+export function valorDosProdutos(linhas: LinhaDaPosicao[]): { total: number; semValor: number } {
+  return {
+    total: Math.round(linhas.reduce((t, l) => t + (l.valor ?? 0), 0) * 100) / 100,
+    semValor: linhas.filter((l) => l.valor === null && l.final !== 0).length,
+  };
 }
 
 export function mexeu(l: Somas): boolean {
@@ -362,6 +373,9 @@ export interface LinhaDaPrevisao {
   ordens: number[];
   custoDaCompra: number | null;
 }
+
+/** Dias que o fornecedor leva para entregar, quando a tela não diz outro. */
+export const PRAZO_DO_FORNECEDOR = 7;
 
 export function preverFalta(
   itens: (ItemComCusto & { minimo: number | null })[],

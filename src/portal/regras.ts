@@ -110,6 +110,8 @@ export interface Situacao {
   faltaDoCliente: boolean;
   /** O contrato já foi mandado e ainda não voltou assinado. */
   contratoParaAssinar: boolean;
+  /** O contrato assinado chegou, e o escritório ainda não conferiu. */
+  contratoConferindo: boolean;
   propostaEnviada: boolean;
   /** A visita ou a instalação deste passo: marcada, acontecendo, ou nenhuma. */
   visita: "marcada" | "acontecendo" | null;
@@ -152,6 +154,11 @@ export function oQueAcontece(s: Situacao): { titulo: string; texto: string; suaV
           "Leia, assine e mande de volta por aqui. Vale assinar à mão e fotografar todas as páginas, ou assinar pelo gov.br.",
         );
       }
+      if (s.contratoConferindo) {
+        return s.faltaDoCliente
+          ? cliente("Recebemos o seu contrato", "Estamos conferindo a assinatura. Enquanto isso, mande o que está na lista abaixo.")
+          : empresa("Recebemos o seu contrato", "Estamos conferindo a assinatura. Com tudo certo, começamos o projeto da sua usina.");
+      }
       return s.faltaDoCliente
         ? cliente("Falta a sua parte", "Mande o que está na lista abaixo para prepararmos o seu contrato.")
         : empresa("Estamos preparando o seu contrato", "Assim que ficar pronto, mandamos para você assinar.");
@@ -182,14 +189,17 @@ export function oQueAcontece(s: Situacao): { titulo: string; texto: string; suaV
  * da equipe), com dois cuidados:
  *
  * - o contrato só é pedido depois de mandado: antes, o cliente não tem o que assinar;
- * - o comprovante de pagamento espera o contrato voltar assinado.
+ * - o comprovante de pagamento espera o contrato voltar assinado e ser conferido.
  */
-export function pedidosDoPortal(falta: string[], contratoMandado: boolean): string[] {
-  const faltaContrato = falta.includes("contrato");
+export function pedidosDoPortal(falta: string[], contratoMandado: boolean, conferindoContrato = false): string[] {
+  const faltaContrato = conferindoContrato || falta.includes("contrato");
   return falta.filter((t) => (t === "contrato" ? contratoMandado : t === "recibo" ? !faltaContrato : true));
 }
 
-/** Documento que o cliente devolve assinado: o que ele manda por aqui já vale como a via assinada. */
+/**
+ * Documento que o cliente devolve assinado. O que ele manda por aqui é a via
+ * assinada, mas só passa a valer quando alguém do escritório abre e aceita.
+ */
 export function voltaAssinado(tipo: string): boolean {
   return tipo === "contrato" || tipo === "procuracao" || tipo === "declaracao";
 }
@@ -203,6 +213,46 @@ export function mensagemDoAcompanhamento(d: { cliente: string; empresa: string; 
     "",
     "Guarde esta mensagem: o link é só seu e vale até a usina estar ligada.",
   ].join("\n");
+}
+
+/** A mensagem quando o documento que ele mandou não serviu. */
+export function mensagemDeDevolucao(d: { cliente: string; empresa: string; documento: string; motivo: string; link: string }): string {
+  const nome = primeiroNome(d.cliente);
+  return [
+    `Olá${nome ? `, ${nome}` : ""}! Aqui é da ${d.empresa}. Recebemos o que você mandou (${d.documento.toLowerCase()}), mas precisamos que envie de novo:`,
+    d.motivo,
+    "",
+    "É só mandar por este link:",
+    d.link,
+    "",
+    "Obrigado!",
+  ].join("\n");
+}
+
+/** O que a página responde depois de um envio. Só código no endereço: texto vindo de fora não aparece. */
+export const RESPOSTAS = {
+  ok: { ok: true, texto: "Recebemos. Obrigado! Vamos conferir e avisamos se faltar algo." },
+  parte: { ok: false, texto: "Recebemos uma parte dos arquivos. Veja abaixo o que já chegou e mande o resto de novo." },
+  dados: { ok: true, texto: "Dados salvos. Obrigado!" },
+  vazio: { ok: false, texto: "Escolha a foto ou o arquivo antes de enviar." },
+  grande: { ok: false, texto: "O arquivo é grande demais. O limite é 20 MB cada, e 40 MB por envio. Mande menos páginas por vez." },
+  muitos: { ok: false, texto: "São muitos arquivos de uma vez. Mande até 12 por envio." },
+  formato: { ok: false, texto: "Não reconhecemos este arquivo. Mande uma foto ou um PDF." },
+  tipo: { ok: false, texto: "Este documento não está sendo pedido agora. Atualize a página e tente de novo." },
+  limite: { ok: false, texto: "Você já mandou muitos arquivos hoje. Se faltar algum, fale com a gente." },
+  espera: { ok: false, texto: "Muitas tentativas seguidas. Espere alguns minutos e tente de novo." },
+  fora: { ok: false, texto: "Não conseguimos guardar o arquivo agora. Tente de novo em alguns minutos ou mande pelo WhatsApp." },
+  parado: { ok: false, texto: "Este projeto não está recebendo documentos agora. Fale com a gente." },
+  cpf: { ok: false, texto: "Confira o número do documento: ele não é válido." },
+  cep: { ok: false, texto: "Confira o CEP: ele tem 8 números." },
+  endereco: { ok: false, texto: "Preencha a rua, o número e o bairro." },
+  conferir: { ok: false, texto: "Não conseguimos salvar estes dados sozinhos. Avisamos a equipe, que vai falar com você." },
+} as const;
+
+export type CodigoDoPortal = keyof typeof RESPOSTAS;
+
+export function respostaDoPortal(codigo: string | undefined): { ok: boolean; texto: string } | null {
+  return codigo && Object.hasOwn(RESPOSTAS, codigo) ? RESPOSTAS[codigo as CodigoDoPortal] : null;
 }
 
 export const MOTIVOS_DE_DEVOLUCAO = [

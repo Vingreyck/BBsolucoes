@@ -81,7 +81,9 @@ export default async function PremissasDaProposta({
             ? "A foto passou de 3 MB. Exporte uma versão menor (JPEG)."
             : erro === "capa-tipo"
               ? "A foto da capa precisa ser JPEG ou PNG."
-              : "Algum campo está vazio ou fora do razoável. Confira os números e salve de novo."}
+              : erro === "capa-abre"
+                ? "Esta foto não abre dentro do PDF. Exporte de novo como JPEG comum."
+                : "Algum campo está vazio ou fora do razoável. Confira os números e salve de novo."}
         </p>
       )}
       {!salvas && (

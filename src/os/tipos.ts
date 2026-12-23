@@ -142,6 +142,7 @@ export const EVENTO_ROTULO: Record<string, string> = {
   retorno: "Retorno aberto",
   esteira: "Projeto avançou na esteira",
   relatorio: "Link do relatório gerado",
+  cliente_avisado: "Cliente avisado da visita",
 };
 
 export const ORIGEM_EVENTO_ROTULO: Record<string, string> = {

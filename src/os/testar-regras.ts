@@ -89,19 +89,6 @@ import { quandoLegivel, textoDoAviso } from "../push/texto";
 import { generateKeyPairSync, randomBytes, scryptSync, verify } from "node:crypto";
 import { conferirSenha, custoDoHash, gerarHash, gerarSenhaProvisoria, HASH_FANTASMA, verificarSenha } from "../auth/senha";
 import { tipoDoDocumento } from "../documentos/conteudo";
-import { mfaAtivo, mfaAtivoNoApp, rotuloDoDispositivo } from "../auth/mfa";
-import {
-  abrirSegredo,
-  base32Codificar,
-  base32Decodificar,
-  cifrarSegredo,
-  codigoDoPasso,
-  enderecoOtpauth,
-  novoSegredo,
-  passoDe,
-  podeCifrarSegredo,
-  verificarCodigo,
-} from "../auth/totp";
 import { mascarar } from "../sistema/seguranca";
 import {
   dadosDoClienteQueFaltam,
@@ -135,6 +122,8 @@ import { testarAnalise } from "../estoque/testar-analise";
 import { testarDeteccao } from "../geracao/testar-deteccao";
 import { testarAvisos } from "../avisos/testar-avisos";
 import { testarPlanilha } from "../dados/testar-planilha";
+import { testarPortal } from "../portal/testar-portal";
+import { testarRotina } from "../rotina/testar-rotina";
 import { testarEstoque } from "../estoque/testar-estoque";
 
 let falhas = 0;
@@ -670,81 +659,6 @@ async function testarRetrace() {
 
   const provisoria = gerarSenhaProvisoria();
   confere(provisoria.length === 10 && /^[a-km-zA-HJ-NP-Z2-9]+$/.test(provisoria) && !/[01lIO]/.test(provisoria), "senha provisória: 10 caracteres, sem 0/O/1/l/I");
-}
-
-/** O segundo fator: os vetores de teste da própria RFC, a janela de tempo, o código que só vale uma vez e o segredo cifrado. */
-{
-  // RFC 4648 §10: base32("foobar") = MZXW6YTBOI======
-  igual(base32Codificar(Buffer.from("foobar")), "MZXW6YTBOI", "Base32: 'foobar' (sem o preenchimento)");
-  igual(base32Decodificar("mzxw 6ytb-oi")?.toString(), "foobar", "Base32 aceita minúsculas, espaço e hífen (digitado à mão)");
-  confere(base32Decodificar("MZXW1") === null && base32Decodificar("") === null, "Base32 recusa letra fora do alfabeto e texto vazio");
-
-  // RFC 6238, apêndice B (SHA-1, segredo "12345678901234567890"): os códigos de 8 dígitos terminam nos de 6.
-  const rfc = Buffer.from("12345678901234567890");
-  igual(base32Codificar(rfc), "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", "segredo da RFC em Base32");
-  const vetores: [number, string][] = [
-    [59, "287082"],
-    [1111111109, "081804"],
-    [1111111111, "050471"],
-    [1234567890, "005924"],
-    [2000000000, "279037"],
-    [20000000000, "353130"],
-  ];
-  for (const [segundos, esperado] of vetores) {
-    igual(codigoDoPasso(rfc, passoDe(segundos * 1000)), esperado, `TOTP da RFC no instante ${segundos}`);
-  }
-
-  const segredo = novoSegredo();
-  confere(/^[A-Z2-7]{32}$/.test(segredo), "segredo novo: 32 letras Base32 (160 bits)");
-  const t0 = 1_900_000_000_000;
-  const buf = base32Decodificar(segredo)!;
-  const doPasso = (p: number) => codigoDoPasso(buf, p);
-  const agora = passoDe(t0);
-  igual(verificarCodigo(segredo, doPasso(agora), null, t0), agora, "código do passo atual confere");
-  igual(verificarCodigo(segredo, doPasso(agora - 1), null, t0), agora - 1, "código do passo anterior confere (relógio do celular atrasado)");
-  igual(verificarCodigo(segredo, doPasso(agora + 1), null, t0), agora + 1, "código do passo seguinte confere (relógio adiantado)");
-  confere(verificarCodigo(segredo, doPasso(agora - 2), null, t0) === null, "código de 2 passos atrás (60 s+) não confere");
-  confere(verificarCodigo(segredo, doPasso(agora + 2), null, t0) === null, "código de 2 passos à frente não confere");
-  confere(verificarCodigo(segredo, doPasso(agora), agora, t0) === null, "o mesmo código não entra duas vezes (replay)");
-  confere(verificarCodigo(segredo, doPasso(agora), agora - 1, t0) === agora, "código mais novo que o último aceito passa");
-  confere(verificarCodigo(segredo, doPasso(agora - 1), agora, t0) === null, "código mais velho que o último aceito não passa");
-  igual(verificarCodigo(segredo, `${doPasso(agora).slice(0, 3)} ${doPasso(agora).slice(3)}`, null, t0), agora, "aceita '123 456', como o aplicativo mostra");
-  confere(verificarCodigo(segredo, "12345", null, t0) === null && verificarCodigo(segredo, "1234567", null, t0) === null, "5 ou 7 dígitos: recusado");
-  confere(verificarCodigo(segredo, "abcdef", null, t0) === null && verificarCodigo(segredo, "", null, t0) === null, "letras ou vazio: recusado");
-  confere(verificarCodigo("não é base32!", "123456", null, t0) === null, "segredo ilegível: recusado");
-
-  const uri = enderecoOtpauth("GEZDGNBVGY3TQOJQ", "ana@empresa.com.br");
-  confere(uri.startsWith("otpauth://totp/Selebi%3Aana%40empresa.com.br?") && uri.includes("secret=GEZDGNBVGY3TQOJQ") && uri.includes("issuer=Selebi") && uri.includes("digits=6") && uri.includes("period=30"), "endereço otpauth do QR");
-
-  // O segredo guardado no banco: cifrado, amarrado ao dono.
-  const chaveAntes = process.env.APP_ENCRYPTION_KEY;
-  process.env.APP_ENCRYPTION_KEY = "chave-so-de-teste-com-mais-de-16";
-  confere(podeCifrarSegredo(), "com APP_ENCRYPTION_KEY, o segredo pode ser cifrado");
-  const guardado = cifrarSegredo(segredo, "usuario-a");
-  confere(!guardado.includes(segredo) && guardado.startsWith("v1."), "o texto guardado não contém o segredo");
-  igual(abrirSegredo(guardado, "usuario-a"), segredo, "abre com a chave e o dono certos");
-  confere(abrirSegredo(guardado, "usuario-b") === null, "segredo de um usuário colado na linha de outro não abre");
-  confere(abrirSegredo(guardado.slice(0, -2) + "AA", "usuario-a") === null, "texto cifrado adulterado não abre");
-  confere(cifrarSegredo(segredo, "usuario-a") !== guardado, "cada cifra usa um IV novo");
-  process.env.APP_ENCRYPTION_KEY = "outra-chave-de-teste-com-16+";
-  confere(abrirSegredo(guardado, "usuario-a") === null, "com a chave trocada o segredo não abre (e o painel oferece redefinir)");
-  delete process.env.APP_ENCRYPTION_KEY;
-  confere(!podeCifrarSegredo() && !mfaAtivo(), "sem APP_ENCRYPTION_KEY o 2FA fica desligado (e avisa), em vez de trancar todo mundo");
-  process.env.APP_ENCRYPTION_KEY = "chave-so-de-teste-com-mais-de-16";
-  confere(mfaAtivo(), "com a chave, o 2FA do navegador liga");
-  process.env.MFA_MODO = "desligado";
-  confere(!mfaAtivo(), "MFA_MODO=desligado desliga de propósito");
-  delete process.env.MFA_MODO;
-  confere(!mfaAtivoNoApp(), "no app, o 2FA só liga com MFA_APP=1");
-  process.env.MFA_APP = "1";
-  confere(mfaAtivoNoApp(), "MFA_APP=1 liga o 2FA no app");
-  delete process.env.MFA_APP;
-  if (chaveAntes === undefined) delete process.env.APP_ENCRYPTION_KEY;
-  else process.env.APP_ENCRYPTION_KEY = chaveAntes;
-
-  igual(rotuloDoDispositivo("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36 Edg/125.0"), "Edge · Windows", "rótulo do aparelho: Edge no Windows");
-  igual(rotuloDoDispositivo("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"), "Safari · iPhone", "rótulo do aparelho: Safari no iPhone");
-  igual(rotuloDoDispositivo(null), "Navegador · sistema desconhecido", "rótulo sem User-Agent");
 }
 
 /** O hash de senha: custo novo, formato antigo aceito e regravado, e o tempo igual para conta que não existe. */
@@ -1409,6 +1323,8 @@ testarRetrace()
   .then(() => testarDeteccao(confere))
   .then(() => testarAvisos(confere))
   .then(() => testarPlanilha(confere))
+  .then(() => testarPortal(confere))
+  .then(() => testarRotina(confere))
   .then(() => {
     console.log(falhas === 0 ? `✓ ${total} conferências, nenhuma falha.` : `✗ ${falhas} de ${total} falharam.`);
     process.exit(falhas === 0 ? 0 : 1);

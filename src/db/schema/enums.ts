@@ -192,6 +192,8 @@ export const statusDocumento = pgEnum("status_documento", [
   "assinado",
   // Voltou para o cliente (foto ruim, falta página): fica na pasta, mas não conta.
   "devolvido",
+  // Papel assinado que o cliente mandou pelo link: só conta depois que o escritório aceita.
+  "conferir",
 ]);
 
 /** O que se pode fazer com um documento — o vocabulário da trilha de auditoria. */
@@ -201,6 +203,8 @@ export const acaoDocumento = pgEnum("acao_documento", [
   "enviou",
   "removeu",
   "devolveu",
+  // O papel assinado que o cliente mandou, ou o devolvido por engano que voltou a valer.
+  "aceitou",
 ]);
 
 /** Entidades que aceitam comentário. Discussão presa ao objeto, não a um grupo. */

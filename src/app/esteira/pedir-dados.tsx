@@ -9,12 +9,14 @@ import { BotaoWhatsapp } from "../_ui/botao-whatsapp";
  * cadastro tem um telefone válido; sem telefone, diz isso em vez de sumir.
  *
  * O CPF é opcional na criação do projeto, mas o contrato não sai sem ele. Este
- * botão é o caminho de volta: o comercial pede por aqui, o cliente manda, e o
- * dado entra no cartão "Cliente e endereço".
+ * botão é o caminho de volta: o comercial pede por aqui e o cliente preenche no
+ * link dele (ou responde na conversa, e alguém digita em "Cliente e endereço").
  */
 export function PedirDadosDoCliente({
   cliente,
   empresa,
+  acompanhar = null,
+  anotar,
   classe = "botao botao-whatsapp",
 }: {
   cliente: {
@@ -28,6 +30,10 @@ export function PedirDadosDoCliente({
     cep: string | null;
   };
   empresa: string;
+  /** O link de acompanhamento do cliente, onde ele mesmo preenche. */
+  acompanhar?: string | null;
+  /** Anota que o link foi mandado. */
+  anotar?: () => Promise<void>;
   classe?: string;
 }) {
   const faltam = dadosDoClienteQueFaltam(cliente);
@@ -37,9 +43,10 @@ export function PedirDadosDoCliente({
   const pj = cliente.tipo === "pj";
   return (
     <BotaoWhatsapp
-      link={linkWhatsapp(whatsapp, mensagemDeDadosDoCliente({ cliente: cliente.nome, empresa, faltam, pj }))}
+      link={linkWhatsapp(whatsapp, mensagemDeDadosDoCliente({ cliente: cliente.nome, empresa, faltam, pj, acompanhar }))}
       rotulo={rotuloDoPedidoDeDados(faltam, pj)}
       classe={classe}
+      anotar={acompanhar ? anotar : undefined}
     />
   );
 }

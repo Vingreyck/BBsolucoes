@@ -65,7 +65,7 @@ export default async function Avisos({ searchParams }: { searchParams: Promise<{
             {itens.map((a) => (
               <li key={a.id}>
                 {/* Endereço comum, e não <Link>: o Next buscaria antes do clique e marcaria como lido. */}
-                <a href={`/avisos/abrir/${a.id}`} className={`aviso${a.lido ? "" : " por-ler"}`}>
+                <a href={`/avisos/abrir/${a.id}`} className={`aviso-item${a.lido ? "" : " por-ler"}`}>
                   <IconeDoAviso tipo={a.tipo} />
                   <span className="aviso-texto">
                     <strong>

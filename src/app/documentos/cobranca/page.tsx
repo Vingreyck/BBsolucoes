@@ -6,10 +6,13 @@ import { exigirAcessoDocumentos } from "@/auth/permissao";
 import { db, schema } from "@/db";
 import { diasEntre, haQuantoTempo, linkWhatsapp, mensagemDeCobranca, ROTULO_PEDIDO } from "@/documentos/cobranca";
 import { filaDeCobranca, ordenarFila } from "@/documentos/fila-cobranca";
+import { ehGestaoWeb } from "@/os/acesso";
+import { enderecoDoPortal, garantirPortais } from "@/portal/portal";
 
 import { Cabecalho, Vazio } from "../../_ui";
 import { endereco, paginar, Paginacao } from "../../_ui/paginacao";
 import { Pendencias } from "../../_ui/pendencias";
+import { origemDoSite } from "../../origem";
 import { salvarTelefone } from "../actions";
 import { BotaoCobrar } from "./botao-cobrar";
 
@@ -43,6 +46,13 @@ export default async function Cobranca({ searchParams }: { searchParams: Promise
   const semTelefone = fila.filter((l) => !l.whatsapp).length;
   const agora = new Date();
   const pagina = paginar(linhas, paginaPedida);
+  // Cada mensagem leva o link do cliente: por ele o documento já cai na pasta certa.
+  // Só na mão do escritório: o link leva ao contrato, que o técnico não vê.
+  const comLink = ehGestaoWeb(acesso.usuario.papel) ? pagina.itens.map((l) => l.projetoId) : [];
+  const [portais, origem] = await Promise.all([
+    garantirPortais(empresaId, comLink, acesso.usuario.id),
+    origemDoSite(),
+  ]);
 
   return (
     <main>
@@ -104,11 +114,14 @@ export default async function Cobranca({ searchParams }: { searchParams: Promise
                       {pagina.itens.map((l) => {
                         const recente =
                           l.ultimaCobranca && agora.getTime() - l.ultimaCobranca.quando.getTime() < 2 * 86_400_000;
+                        const portal = portais.get(l.projetoId);
                         const texto = mensagemDeCobranca({
                           cliente: l.cliente,
                           empresa: empresa?.nome ?? "nossa empresa",
                           tipos: l.tipos,
                           jaCobrado: l.vezes > 0,
+                          link: portal ? enderecoDoPortal(origem, portal.token) : null,
+                          devolvidos: l.devolvidos,
                         });
                         return (
                           <tr key={l.projetoId} className={recente ? "linha-esmaecida" : undefined}>
@@ -125,7 +138,13 @@ export default async function Cobranca({ searchParams }: { searchParams: Promise
                               </Link>
                             </td>
                             <td>
-                              <Pendencias itens={l.tipos.map((t) => ({ rotulo: ROTULO_PEDIDO[t] ?? t }))} />
+                              <Pendencias
+                                itens={l.tipos.map((t) => ({
+                                  // O que ele mandou e não serviu: já veio uma vez, falta o certo.
+                                  rotulo: `${ROTULO_PEDIDO[t] ?? t}${l.devolvidos[t] ? " (voltou)" : ""}`,
+                                  peso: l.devolvidos[t] ? ("meio" as const) : ("falta" as const),
+                                }))}
+                              />
                             </td>
                             <td>
                               <span className="celula-dupla">

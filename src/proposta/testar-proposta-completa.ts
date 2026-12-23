@@ -77,7 +77,7 @@ export function testarPropostaCompleta(confere: Confere, igual: Igual): void {
   confere(modeloInvalido("Não há") && modeloInvalido("550") && !modeloInvalido("MIN 5000TL-X"), "modelo inválido: 'Não há' e só a potência");
 
   // --- planilha de preços do distribuidor ------------------------------------------
-  confere(lerPreco("R$ 1.234,56") === 1234.56 && lerPreco("650") === 650 && lerPreco("abc") === null, "preço da planilha em reais");
+  confere(lerPreco("R$ 1.234,56") === 1234.56 && lerPreco("650") === 650 && lerPreco("1.250") === 1250 && lerPreco("abc") === null, "preço da planilha em reais");
   const plan = lerPlanilhaDePrecos([
     ["Tabela de preços novembro"],
     ["Marca", "Produto", "Categoria", "Potência (W)", "Preço"],

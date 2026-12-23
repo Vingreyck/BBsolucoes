@@ -4,16 +4,18 @@ import React from "react";
 
 import { formatarInstante } from "@/os/relogio";
 
-import { diaBr, type DiaDoItem, type LinhaDaPosicao } from "./analise";
+import { diaBr, valorDosProdutos, type DiaDoItem, type LinhaDaPosicao } from "./analise";
 import { quantidadeLegivel } from "./regras";
 import type { MovimentoListado } from "./relatorios";
 
 type ReactPdf = typeof import("@react-pdf/renderer");
 
 /**
- * A posição do estoque em PDF, para imprimir e bater com as saídas: saldo
- * antes, entrou, saiu, ajuste e saldo no fim de cada item, com uma coluna em
- * branco para anotar a contagem, e os movimentos do período.
+ * A posição do estoque em PDF, para imprimir e bater com as saídas: de cada item,
+ * o saldo antes, o que entrou, o que saiu, o valor unitário, o saldo no fim e o
+ * valor total, com a soma dos produtos embaixo, e os movimentos do período. O
+ * ajuste não tem coluna: quando houve, vai escrito embaixo do nome, para a conta
+ * da linha fechar.
  */
 
 export interface DadosDoPdf {
@@ -40,6 +42,9 @@ const COR = { tinta: "#12171c", tinta2: "#4b5560", tinta3: "#6e7a85", linha: "#d
 export const MAXIMO_DE_MOVIMENTOS = 300;
 
 const dinheiro = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+/** Nas colunas, sem o "R$" repetido em cada linha: ele está na soma, embaixo. */
+const reais = (n: number | null) =>
+  n === null ? "—" : n.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const q = (n: number) => (n === 0 ? "—" : quantidadeLegivel(n));
 
 function montar(R: ReactPdf) {
@@ -57,23 +62,25 @@ function montar(R: ReactPdf) {
     linha: { flexDirection: "row", borderBottomWidth: 0.5, borderBottomColor: COR.linha, paddingVertical: 3.5, paddingHorizontal: 3 },
     nome: { flex: 1, paddingRight: 6 },
     un: { width: 24 },
-    num: { width: 52, textAlign: "right" },
-    anota: { width: 56, marginLeft: 10, borderBottomWidth: 0.5, borderBottomColor: COR.tinta3 },
+    num: { width: 46, textAlign: "right" },
+    valor: { width: 62, textAlign: "right" },
+    total: { width: 74, textAlign: "right" },
+    ajuste: { fontSize: 7, color: COR.tinta3, marginTop: 1 },
+    soma: { flexDirection: "row", borderTopWidth: 1, borderTopColor: COR.tinta3, paddingVertical: 5, paddingHorizontal: 3 },
+    faltaValor: { marginTop: 2, textAlign: "right", color: COR.tinta2 },
     forte: { fontFamily: "Helvetica-Bold" },
     ruim: { color: COR.ruim },
     quando: { width: 70 },
     oque: { width: 140, paddingRight: 6 },
     quem: { width: 80 },
-    total: { marginTop: 6, textAlign: "right", color: COR.tinta2 },
     nota: { marginTop: 10, fontSize: 7.5, color: COR.tinta3, lineHeight: 1.35 },
     rodape: { position: "absolute", bottom: 18, left: 30, right: 30, flexDirection: "row", justifyContent: "space-between", fontSize: 7, color: COR.tinta3 },
   });
 
   function Posicao({ d }: { d: DadosDoPdf }) {
     const umDia = d.de === d.ate;
-    const valor = d.linhas.reduce((t, l) => t + (l.valor ?? 0), 0);
+    const { total, semValor } = valorDosProdutos(d.linhas);
     const nomes = new Map(d.linhas.map((l) => [l.item.id, l.item.nome]));
-    const semCusto = d.linhas.filter((l) => l.valor === null && l.final !== 0).length;
     return (
       <Document title={`Estoque ${d.de === d.ate ? d.de : `${d.de} a ${d.ate}`}`}>
         <Page size="A4" style={s.pagina}>
@@ -97,27 +104,38 @@ function montar(R: ReactPdf) {
             <Text style={[s.th, s.num]}>Antes</Text>
             <Text style={[s.th, s.num]}>Entrou</Text>
             <Text style={[s.th, s.num]}>Saiu</Text>
-            <Text style={[s.th, s.num]}>Ajuste</Text>
+            <Text style={[s.th, s.valor]}>Valor unit.</Text>
             <Text style={[s.th, s.num]}>Saldo</Text>
-            <Text style={[s.th, { width: 56, marginLeft: 10 }]}>Contado</Text>
+            <Text style={[s.th, s.total]}>Valor total</Text>
           </View>
           {d.linhas.map((l) => (
             <View key={l.item.id} style={s.linha} wrap={false}>
-              <Text style={s.nome}>{l.item.nome}</Text>
+              <View style={s.nome}>
+                <Text>{l.item.nome}</Text>
+                {l.ajuste !== 0 && (
+                  <Text style={s.ajuste}>
+                    ajuste de {l.ajuste > 0 ? "+" : ""}
+                    {quantidadeLegivel(l.ajuste)}
+                  </Text>
+                )}
+              </View>
               <Text style={s.un}>{l.item.unidade}</Text>
               <Text style={s.num}>{quantidadeLegivel(l.anterior)}</Text>
               <Text style={s.num}>{q(l.entrou)}</Text>
               <Text style={s.num}>{q(l.saiu)}</Text>
-              <Text style={s.num}>{q(l.ajuste)}</Text>
+              <Text style={s.valor}>{reais(l.item.custo)}</Text>
               <Text style={[s.num, s.forte, l.final < 0 ? s.ruim : {}]}>{quantidadeLegivel(l.final)}</Text>
-              <Text style={s.anota}> </Text>
+              <Text style={[s.total, s.forte, l.final < 0 ? s.ruim : {}]}>{reais(l.valor)}</Text>
             </View>
           ))}
           </View>
-          {valor !== 0 && (
-            <Text style={s.total}>
-              Valor do saldo pelo último custo de cada item: {dinheiro(valor)}
-              {semCusto ? ` (${semCusto} sem custo no cadastro)` : ""}
+          <View style={s.soma} wrap={false}>
+            <Text style={[s.nome, s.forte]}>Valor total dos produtos</Text>
+            <Text style={s.forte}>{dinheiro(total)}</Text>
+          </View>
+          {semValor > 0 && (
+            <Text style={s.faltaValor}>
+              {semValor === 1 ? "1 item com saldo está" : `${semValor} itens com saldo estão`} sem valor no cadastro e fora desta soma.
             </Text>
           )}
 
@@ -183,6 +201,7 @@ function montar(R: ReactPdf) {
 
           <Text style={s.nota}>
             O saldo de um dia é o que estava lançado no Selebi até a meia-noite daquele dia. O que for lançado depois entra no dia em que foi lançado.
+            O valor unitário é o último de cada item: o da nota mais recente, ou o digitado no cadastro.
           </Text>
           <View style={s.rodape} fixed>
             <Text>{d.empresa}</Text>

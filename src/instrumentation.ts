@@ -1,7 +1,7 @@
 /**
  * Quando o site sobe: liga a ronda que leva ao Drive os anexos que ficaram no
- * disco (ver `os/deposito-local.ts`) e a que leva os avisos ao celular
- * (`avisos/despacho.ts`).
+ * disco (ver `os/deposito-local.ts`), a que leva os avisos ao celular
+ * (`avisos/despacho.ts`) e a que percebe se o coletor parou (`sistema/vigia.ts`).
  *
  * O `if` com `NEXT_RUNTIME` em volta do `import` é o jeito que o Next entende
  * para não empacotar código de Node (disco, banco) na versão Edge do arquivo.
@@ -12,9 +12,8 @@ export async function register() {
     iniciarEnvioDeAnexos();
     const { iniciarDespacho } = await import("./avisos/despacho");
     iniciarDespacho();
-    // Avisa já no começo se o segundo fator está desligado por falta da chave.
-    const { mfaAtivo } = await import("./auth/mfa");
-    mfaAtivo();
+    const { iniciarVigia } = await import("./sistema/vigia");
+    iniciarVigia();
   }
 }
 
@@ -37,9 +36,10 @@ export async function onRequestError(
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { enviarParaSentry } = await import("./sistema/sentry");
   const { semValoresDoBanco } = await import("./db/erros");
+  const { semChaveDoLink } = await import("./sistema/seguranca");
   const e = erro instanceof Error ? erro : new Error(String(erro));
   const { mensagem, pilha } = semValoresDoBanco(e);
-  console.error(`[erro] ${requisicao.method} ${requisicao.path.split("?")[0]}: ${mensagem}\n${pilha ?? ""}`);
+  console.error(`[erro] ${requisicao.method} ${semChaveDoLink(requisicao.path.split("?")[0])}: ${mensagem}\n${pilha ?? ""}`);
   await enviarParaSentry({
     mensagem,
     tipo: e.name,

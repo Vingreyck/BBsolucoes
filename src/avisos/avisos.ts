@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import { numeroOs } from "@/os/tipos";
@@ -363,8 +363,10 @@ export async function limparAvisosAntigos(agora = new Date()): Promise<number> {
 /**
  * O assunto se resolveu (o portal voltou a coletar, o pedido de acesso foi
  * liberado): o aviso sai do sino de todo mundo, sem ninguém precisar abrir.
+ *
+ * `menos` poupa uma chave: o aviso de hoje toma o lugar do de ontem.
  */
-export async function assuntoResolvido(ex: Executor, empresaId: string, prefixoDaChave: string): Promise<void> {
+export async function assuntoResolvido(ex: Executor, empresaId: string, prefixoDaChave: string, menos?: string): Promise<void> {
   await semDerrubar(ex, `o fim de "${prefixoDaChave}"`, async (t) => {
     await t
       .update(schema.aviso)
@@ -374,6 +376,7 @@ export async function assuntoResolvido(ex: Executor, empresaId: string, prefixoD
           eq(schema.aviso.empresaId, empresaId),
           isNull(schema.aviso.lidoEm),
           sql`starts_with(${schema.aviso.chave}, ${prefixoDaChave})`,
+          menos ? ne(schema.aviso.chave, menos) : undefined,
         ),
       );
   });

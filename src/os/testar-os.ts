@@ -389,9 +389,7 @@ async function main() {
     // --- relatório ----------------------------------------------------------
     console.log("\nRelatório");
     const png = pngDeTeste();
-    const fotos = new Map(
-      os.anexos.map((a) => [a.id, { data: png, format: "png" as const }]),
-    );
+    const fotos = new Map(os.anexos.map((a) => [a.id, png]));
     const pdf = await renderizarRelatorio(os, fotos);
     confere(pdf.subarray(0, 4).toString() === "%PDF" && pdf.length > 5000, `PDF gerado (${Math.round(pdf.length / 1024)} KB)`);
     const destino = process.argv.indexOf("--pdf");

@@ -55,7 +55,7 @@ todas em `@bbsolucoes.local` — com a senha que estiver em `SEED_SENHA`.
 
 ```bash
 npm install
-cp .env.example .env    # preencha APP_ENCRYPTION_KEY e as credenciais Growatt
+cp .env.example .env    # preencha as credenciais Growatt
 npm run db:seed
 npm run dev
 ```
@@ -1125,6 +1125,6 @@ portal — parece desperdício até um fabricante mudar um campo sem avisar.
 
 ## Segurança
 
-`.env` está no `.gitignore` e deve continuar. As credenciais de portal são gravadas
-cifradas em `conta_portal.credenciais_cifradas`, com chave em `APP_ENCRYPTION_KEY` —
-o banco não pode ser capaz de entregar acesso aos portais de ninguém se vazar.
+`.env` está no `.gitignore` e deve continuar: é nele, e só nele, que ficam as
+credenciais dos portais. O banco não pode ser capaz de entregar acesso aos portais
+de ninguém se vazar.

@@ -21,6 +21,8 @@ import {
   lancarEntrada,
   lancarSaida,
   movimentos,
+  salvarItem,
+  salvarValores,
 } from "./estoque";
 import { lerDocumentoDeEntrada } from "./ler-documento";
 import { CHAVE, XML_KIT } from "./testar-estoque";
@@ -172,6 +174,17 @@ async function main() {
     confere((await saldo(cabo!.id)) === 128, "12,5 m de cabo saem (140,5 → 128)");
     await removerMaterial(tec, os.id, m2.id);
     confere((await saldo(cabo!.id)) === 140.5, "tirou o cabo da OS: volta tudo");
+    await removerMaterial(tec, os.id, m2.id);
+    confere((await saldo(cabo!.id)) === 140.5, "tirar de novo (reenvio do celular) não dá erro nem devolve em dobro");
+
+    // A resposta do registro se perdeu no caminho: o celular só conhece o id que ele mesmo gerou.
+    const doCelular = crypto.randomUUID();
+    await registrarMaterial(tec, os.id, { itemId: cabo!.id, quantidade: 20, idCliente: doCelular });
+    await corrigirMaterial(tec, os.id, doCelular, { quantidade: 15 });
+    confere((await saldo(cabo!.id)) === 125.5, "corrige pelo id do celular (20 → 15)");
+    await removerMaterial(tec, os.id, doCelular);
+    await removerMaterial(tec, os.id, doCelular);
+    confere((await saldo(cabo!.id)) === 140.5, "tira pelo id do celular, e repetir não muda nada");
     await registrarMaterial(tec, os.id, { itemId: cabo!.id, quantidade: 30 });
 
     const usuarioApp: UsuarioApp = { id: tecnico.id, nome: tecnico.nome, cpf: "90000000001", email: null, papel: "tecnico", empresaId: empresa.id, empresaNome: "teste", deveTrocarSenha: false, sessaoId: "x" };
@@ -238,6 +251,40 @@ async function main() {
     confere((await saldo(disj!.id)) === 0, "quantidade zero na planilha é aceita (não tem na loja)");
     await desfazerEntrada(quem, def.id);
     confere((await saldo(modulo!.id)) === antes, "desfazer a carga volta o saldo de antes");
+
+    // ------------------------------------------------------------ valor unitário e código de barras
+    console.log("\nValor unitário");
+    const custoDe = async (id: string) => {
+      const i = await db.query.itemEstoque.findFirst({ where: eq(schema.itemEstoque.id, id) });
+      return i?.custo === null || i?.custo === undefined ? null : Number(i.custo);
+    };
+    const eanDe = async (id: string) => (await db.query.itemEstoque.findFirst({ where: eq(schema.itemEstoque.id, id) }))?.ean ?? null;
+    await nova("cadastro", [linha("Cabo da nota", "0", { itemId: cabo!.id, valorUnitario: 3.875 })]);
+    confere((await custoDe(cabo!.id)) === 3.88, "o valor da nota entra no item que já existia, em centavos", await custoDe(cabo!.id));
+    confere((await salvarValores(quem, [{ itemId: cabo!.id, custo: 4.2 }, { itemId: grampo!.id, custo: 1.5 }, { itemId: "lixo", custo: 9 }])) === 2, "valores digitados: dois itens mudam, id inválido é ignorado");
+    confere((await custoDe(cabo!.id)) === 4.2 && (await custoDe(grampo!.id)) === 1.5, "e ficam gravados");
+    await salvarValores(quem, [{ itemId: grampo!.id, custo: null }]);
+    confere((await custoDe(grampo!.id)) === null, "campo vazio apaga o valor");
+    await salvarItem(quem, grampo!.id, { nome: "Grampo final" });
+    await salvarItem(quem, cabo!.id, { custo: 4.5 });
+    confere((await custoDe(cabo!.id)) === 4.5, "a janela de editar também muda o valor");
+
+    // Outra empresa com um item do mesmo código de barras: nada do que se lança aqui pode chegar lá.
+    const [vizinha] = await db.insert(schema.empresa).values({ nome: `Empresa vizinha (pode apagar) ${marca}` }).returning({ id: schema.empresa.id });
+    try {
+      const [la] = await db
+        .insert(schema.itemEstoque)
+        .values({ empresaId: vizinha.id, nome: "Disjuntor da vizinha", chave: "disjuntor da vizinha", ean: "7891234567895", custo: "99" })
+        .returning({ id: schema.itemEstoque.id });
+      await nova("cadastro", [linha("Cabo com o código do disjuntor", "0", { itemId: cabo!.id, ean: "7891234567895", valorUnitario: 7 })]);
+      confere((await custoDe(la.id)) === 99, "a nota não muda o item de outra empresa com o mesmo código de barras", await custoDe(la.id));
+      confere((await custoDe(disj!.id)) === 32.5, "nem o outro item daqui que tem esse código");
+      confere((await custoDe(cabo!.id)) === 7 && (await eanDe(cabo!.id)) === null, "o item escolhido ganha o valor, e não um código que já é de outro");
+      confere((await salvarValores(quem, [{ itemId: la.id, custo: 1 }])) === 0 && (await custoDe(la.id)) === 99, "nem dá para mudar o valor do item de outra empresa");
+    } finally {
+      await db.delete(schema.itemEstoque).where(eq(schema.itemEstoque.empresaId, vizinha.id));
+      await db.delete(schema.empresa).where(eq(schema.empresa.id, vizinha.id));
+    }
 
     // ------------------------------------------------------------ rodada 3: saída avulsa
     console.log("\nSaída avulsa");
@@ -314,8 +361,13 @@ async function main() {
     confere(doApp?.materiaisPrevistos.length === 3 && doApp.materiaisPrevistos.some((p) => p.itemId === inversor!.id), "o app recebe o previsto na OS");
     await executarAcao(gestao, inst.id, { tipo: "agendar", agendadaPara: new Date(Date.now() + 86_400_000) });
     confere((await db.query.osMaterialPrevisto.findMany({ where: eq(schema.osMaterialPrevisto.ordemServicoId, inst.id) })).length === 3, "agendar não duplica o previsto");
-    const usou = await usarPrevisto(tec, inst.id);
-    confere(usou.registrados === 3 && (await saldo(modulo!.id)) === antes - 10 && (await saldo(inversor!.id)) === 3, "“usar o previsto” registra o que tem item e desconta", usou);
+    // Dois toques no botão, ou o técnico e o escritório ao mesmo tempo.
+    const usou = await Promise.all([usarPrevisto(tec, inst.id), usarPrevisto(gestao, inst.id)]);
+    confere(
+      usou.map((u) => u.registrados).sort().join() === "0,3" && (await saldo(modulo!.id)) === antes - 10 && (await saldo(inversor!.id)) === 3,
+      "“usar o previsto” ao mesmo tempo por duas pessoas: desconta o kit uma vez só",
+      usou,
+    );
     const porObra = await movimentos(empresa.id, { clienteId: cliente.id });
     confere(porObra.some((x) => x.ordemServico?.id === inst.id && x.projeto?.id === projeto.id), "a baixa da instalação fica ligada à obra (projeto)");
 

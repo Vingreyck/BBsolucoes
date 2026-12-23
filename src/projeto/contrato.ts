@@ -368,15 +368,27 @@ export function montarContrato(e: EntradaContrato, agora = new Date()): DadosCon
   };
 }
 
-/** A mensagem que vai com o link do contrato pelo WhatsApp. */
-export function mensagemDoContrato(d: { cliente: string; empresa: string; link: string }): string {
+/**
+ * A mensagem que vai com o link do contrato pelo WhatsApp. Com `acompanhar`, o
+ * assinado volta pelo link do cliente e entra sozinho no dossiê.
+ */
+export function mensagemDoContrato(d: { cliente: string; empresa: string; link: string; acompanhar?: string | null }): string {
   const nome = d.cliente.trim().split(/\s+/)[0] ?? "";
   const primeiro = nome ? nome.charAt(0).toUpperCase() + nome.slice(1).toLowerCase() : "";
   return [
     `Olá${primeiro ? `, ${primeiro}` : ""}! Aqui é da ${d.empresa}. Segue o seu contrato de prestação de serviços:`,
     d.link,
     "",
-    "Confira os dados, assine e nos devolva por aqui. Pode ser assinado à mão (foto ou escaneado, todas as páginas) ou pelo gov.br. Qualquer dúvida, é só chamar. Obrigado!",
+    ...(d.acompanhar
+      ? [
+          "Confira os dados e assine. Pode ser à mão (foto ou escaneado, todas as páginas) ou pelo gov.br. Depois, mande o contrato assinado por aqui:",
+          d.acompanhar,
+          "",
+          "Qualquer dúvida, é só chamar. Obrigado!",
+        ]
+      : [
+          "Confira os dados, assine e nos devolva por aqui. Pode ser assinado à mão (foto ou escaneado, todas as páginas) ou pelo gov.br. Qualquer dúvida, é só chamar. Obrigado!",
+        ]),
   ].join("\n");
 }
 
@@ -419,12 +431,17 @@ const PEDIDO_DE_DADO = (pj: boolean): Record<DadoDoCliente, string> => ({
   endereco: "o endereço completo do imóvel (rua, número e bairro)",
 });
 
-/** A mensagem pedindo só o que falta. Quem manda ainda pode mexer: o WhatsApp abre com o texto no campo. */
+/**
+ * A mensagem pedindo só o que falta. Quem manda ainda pode mexer: o WhatsApp abre
+ * com o texto no campo. Com `acompanhar`, o cliente preenche no link dele e o
+ * cadastro se completa sem ninguém digitar.
+ */
 export function mensagemDeDadosDoCliente(d: {
   cliente: string;
   empresa: string;
   faltam: DadoDoCliente[];
   pj?: boolean;
+  acompanhar?: string | null;
 }): string {
   const nome = d.cliente.trim().split(/\s+/)[0] ?? "";
   const primeiro = nome ? nome.charAt(0).toUpperCase() + nome.slice(1).toLowerCase() : "";
@@ -433,6 +450,8 @@ export function mensagemDeDadosDoCliente(d: {
     `Olá${primeiro ? `, ${primeiro}` : ""}! Aqui é da ${d.empresa}. Para preparar o seu contrato de energia solar, preciso de:`,
     ...d.faltam.map((f) => `• ${textos[f]}`),
     "",
-    "Pode mandar por aqui mesmo. Obrigado!",
+    ...(d.acompanhar
+      ? ["É só preencher por este link:", d.acompanhar, "", "Se preferir, mande por aqui mesmo. Obrigado!"]
+      : ["Pode mandar por aqui mesmo. Obrigado!"]),
   ].join("\n");
 }

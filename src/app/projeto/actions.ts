@@ -10,6 +10,7 @@ import { exigirAtorWeb, exigirGestaoWeb } from "@/os/acesso";
 import { db } from "@/db";
 import { sincronizarDatasheets } from "@/projeto/datasheets";
 import { OPCOES_DE_TELHADO } from "@/projeto/da-vistoria";
+import { marcarPortalEnviado, trocarPortal } from "@/portal/portal";
 import { ehFormaPagamento } from "@/projeto/pagamento";
 import { ehLigacao } from "@/proposta/calculo";
 import { lerNumeroBr } from "@/proposta/proposta";
@@ -458,6 +459,21 @@ export async function salvarCliente(projetoId: string, dados: FormData): Promise
 
   revalidatePath(`/projeto/${projetoId}`);
   redirect(`/projeto/${projetoId}?cliente=ok`);
+}
+
+/** O link de acompanhamento foi para o cliente (o botão que abre o WhatsApp chama isto em seguida). */
+export async function anotarLinkDoCliente(projetoId: string): Promise<void> {
+  const usuario = await exigirGestaoWeb();
+  await marcarPortalEnviado(usuario.empresaId, projetoId);
+  revalidatePath(`/projeto/${projetoId}`);
+}
+
+/** O link antigo para de abrir na hora. */
+export async function trocarLinkDoCliente(projetoId: string): Promise<void> {
+  const usuario = await exigirGestaoWeb();
+  await trocarPortal(usuario.empresaId, projetoId);
+  revalidatePath(`/projeto/${projetoId}`);
+  redirect(`/projeto/${projetoId}?ok=${encodeURIComponent("Link do cliente trocado. O antigo não abre mais: mande o novo.")}`);
 }
 
 /**

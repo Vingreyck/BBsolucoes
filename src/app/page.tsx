@@ -23,22 +23,23 @@ import { atorDaWeb } from "@/os/acesso";
 import { listarOs, type OsDaLista } from "@/os/consultas";
 import { formatarRelogio, relogioAgora } from "@/os/relogio";
 import { numeroOs, STATUS_ROTULO, TIPO_ROTULO } from "@/os/tipos";
+import { diaDaPessoa } from "@/rotina/fatos";
+import { DIAS_PARADO } from "@/rotina/regras";
 
 import { GraficoGeracao } from "./_inicio/grafico-geracao";
+import { ParaVoce } from "./_inicio/para-voce";
 import { Vazio } from "./_ui";
 import { energia, energiaTexto, iniciais, kWp } from "./formatar";
 
 /**
  * A primeira tela depois do login: o dia da empresa em um olhar.
  *
- * É o "Home" dos hubs — números grandes no topo, e embaixo só o que pede ação:
- * OS atrasadas ou sem dono, projeto parado, usina com alerta. Cada cartão leva
- * para a tela onde o problema se resolve; nada se edita daqui.
+ * É o "Home" dos hubs — primeiro o que espera por quem entrou, depois os números
+ * da empresa, e embaixo só o que pede ação: OS atrasadas ou sem dono, projeto
+ * parado, usina com alerta. Cada cartão leva para a tela onde o problema se
+ * resolve; nada se edita daqui.
  */
 export const dynamic = "force-dynamic";
-
-/** O mesmo limite da esteira para dizer que um projeto parou. */
-const DIAS_PARADO = 15;
 
 const TIPO_ALERTA: Record<string, string> = {
   offline: "Sem geração",
@@ -81,7 +82,8 @@ export default async function Inicio() {
   const ator = atorDaWeb(usuario);
   const agora = relogioAgora();
 
-  const [ordens, etapas, projetos, alertas, [usinas], geracao, energisa] = await Promise.all([
+  const [paraVoce, ordens, etapas, projetos, alertas, [usinas], geracao, energisa] = await Promise.all([
+    diaDaPessoa(usuario),
     temOs ? listarOs(ator, { aba: "abertas" }) : Promise.resolve([] as OsDaLista[]),
     db.query.etapa.findMany({ where: and(eq(schema.etapa.empresaId, usuario.empresaId), eq(schema.etapa.ativa, true)), orderBy: asc(schema.etapa.ordem) }),
     db.query.projeto.findMany({
@@ -147,6 +149,8 @@ export default async function Inicio() {
         <SeloColeta ultima={geracao.ultimaColeta} />
       </header>
 
+      <ParaVoce itens={paraVoce} />
+
       <Geracao g={geracao} />
 
       <section className="indicadores" aria-label="Resumo">
@@ -185,7 +189,7 @@ export default async function Inicio() {
           href="/alertas"
           valor={usinasComAlerta.size}
           rotulo="Usinas com alerta"
-          detalhe={criticos ? `${criticos} alertas críticos` : "nenhum crítico"}
+          detalhe={criticos ? `${criticos} ${criticos === 1 ? "alerta crítico" : "alertas críticos"}` : "nenhum crítico"}
           tom={criticos ? "perigo" : usinasComAlerta.size ? "atencao" : undefined}
         />
         <Indicador
@@ -375,7 +379,8 @@ export default async function Inicio() {
         )}
       </div>
 
-      {temOs && semResponsavel.length > 0 && (
+      {/* O administrador já tem esta linha em "Para você hoje". */}
+      {temOs && usuario.papel !== "adm" && semResponsavel.length > 0 && (
         <a href="/os" className="faixa-aviso">
           <UserX size={18} aria-hidden />
           <span>

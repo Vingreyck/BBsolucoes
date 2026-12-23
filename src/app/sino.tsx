@@ -152,7 +152,7 @@ export function Sino({ naoLidos: doServidor }: { naoLidos: number }) {
             <ul className="avisos">
               {itens.map((i) => (
                 <li key={i.id}>
-                  <a href={`/avisos/abrir/${i.id}`} className={`aviso${i.lido ? "" : " por-ler"}`}>
+                  <a href={`/avisos/abrir/${i.id}`} className={`aviso-item${i.lido ? "" : " por-ler"}`}>
                     <IconeDoAviso tipo={i.tipo} />
                     <span className="aviso-texto">
                       <strong>

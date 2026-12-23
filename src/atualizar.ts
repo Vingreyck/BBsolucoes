@@ -259,6 +259,16 @@ const ETAPAS: Etapa[] = [
     script: "src/os/abrir-os-automaticas.ts",
     critica: false,
   },
+  {
+    /**
+     * Por último, com a rodada inteira feita: avisa o que parou, anda o projeto
+     * que está com a papelada completa e, de manhã, manda a cada pessoa o dia
+     * dela. Regra em `rotina/regras.ts`.
+     */
+    nome: "Rotina do dia",
+    script: "src/rotina/rodar.ts",
+    critica: false,
+  },
 ];
 
 const WINDOWS = process.platform === "win32";

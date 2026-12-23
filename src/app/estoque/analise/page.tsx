@@ -9,6 +9,7 @@ import {
   foraDoPadrao,
   perdasPorMaterial,
   periodoDe,
+  PRAZO_DO_FORNECEDOR,
   preverFalta,
   type ConsumoDaOs,
 } from "@/estoque/analise";
@@ -43,7 +44,7 @@ export default async function Analise({
   const ver: Visao = sp.ver && sp.ver in VISOES ? (sp.ver as Visao) : "consumo";
   const hoje = diaDe(new Date());
   const { de, ate } = periodoDe(sp.de, sp.ate, hoje, 90);
-  const prazo = Math.min(90, Math.max(0, Number.parseInt(sp.prazo ?? "", 10) || (sp.prazo === "0" ? 0 : 7)));
+  const prazo = Math.min(90, Math.max(0, Number.parseInt(sp.prazo ?? "", 10) || (sp.prazo === "0" ? 0 : PRAZO_DO_FORNECEDOR)));
   const abreOs = temOs(usuario.papel);
   const osLink = (id: string, numero: number) =>
     abreOs ? <Link href={`/os/${id}`}>OS {numeroOs(numero)}</Link> : <span>OS {numeroOs(numero)}</span>;

@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { exigirUsuario } from "@/auth/sessao";
 import { db, schema } from "@/db";
 import { tipoDoDocumento } from "@/documentos/conteudo";
+import { imagemParaPdf } from "@/documentos/imagem-no-pdf";
 import { premissasDoFormulario } from "@/proposta/premissas";
 
 /**
@@ -49,7 +50,9 @@ export async function salvarCapa(dados: FormData): Promise<void> {
     // O conteúdo diz o que o arquivo é, não o nome: só PNG e JPEG, que o PDF lê.
     const real = tipoDoDocumento(conteudo, arquivo.name);
     if (!real || !["image/png", "image/jpeg"].includes(real.mime)) redirect("/administracao/proposta?erro=capa-tipo");
-    capa = `data:${real.mime};base64,${Buffer.from(conteudo).toString("base64")}`;
+    const imagem = await imagemParaPdf(conteudo, real.mime);
+    if (!imagem) redirect("/administracao/proposta?erro=capa-abre");
+    capa = `data:${real.mime};base64,${imagem.dados.toString("base64")}`;
   }
   if (dados.get("tirarCapa") === "sim") capa = null;
   if (capa === undefined) redirect("/administracao/proposta");

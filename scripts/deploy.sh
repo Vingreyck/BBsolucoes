@@ -103,14 +103,6 @@ if [[ "${1:-}" != "--continuar" ]]; then
   fi
 fi
 
-# O segundo fator só liga com a APP_ENCRYPTION_KEY no .env (ela cifra o segredo de
-# cada pessoa). Sem ela o site sobe do mesmo jeito, só que SEM 2FA — avisa aqui
-# para não descobrir semanas depois.
-if ! grep -qE '^APP_ENCRYPTION_KEY=.{16,}' .env; then
-  echo "AVISO: APP_ENCRYPTION_KEY não está no .env — o segundo fator (Google Authenticator) vai ficar DESLIGADO." >&2
-  echo "       Gere uma, ponha no .env e rode 'docker compose up -d site' (veja .env.example). Não troque depois." >&2
-fi
-
 echo "== 3/8 Guardando as imagens atuais como :anterior"
 for s in "${SERVICOS[@]}"; do
   docker image inspect "bbsolucoes-${s}:latest" >/dev/null 2>&1 && docker tag "bbsolucoes-${s}:latest" "bbsolucoes-${s}:anterior" || true

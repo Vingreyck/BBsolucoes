@@ -2,18 +2,28 @@
 
 import { and, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
 
+import { ehUuid } from "@/app-movel/http";
 import { exigirAcessoDocumentos } from "@/auth/permissao";
 import { db, schema } from "@/db";
 import { semValoresDoBanco } from "@/db/erros";
 import { ehDoCliente, numeroWhatsapp } from "@/documentos/cobranca";
 import { tipoDoDocumento } from "@/documentos/conteudo";
+import {
+  aceitarDocumento,
+  devolverDocumento,
+  type PedidoSobreDocumento,
+  type RespostaSobreDocumento,
+} from "@/documentos/devolver";
 import { driveConfigurado } from "@/documentos/drive";
 import { filaDeCobranca } from "@/documentos/fila-cobranca";
 import { receberDocumento, TAMANHO_MAXIMO } from "@/documentos/receber";
 import { lerNumeroDoPortal } from "@/energisa/envio";
 import { vincularPendentes } from "@/energisa/sincronizar";
 import { numeroDoProjeto } from "@/energisa/situacoes";
+import { ehGestaoWeb } from "@/os/acesso";
+import { marcarPortalEnviado } from "@/portal/portal";
 import { moverNaEsteira } from "@/projeto/esteira";
 
 /**
@@ -149,6 +159,7 @@ export async function registrarCobranca(projetoId: string, tipo?: string): Promi
       canal: "whatsapp",
       usuarioId: acesso.usuario.id,
     });
+    await marcarPortalEnviado(acesso.usuario.empresaId, projeto.id);
     revalidatePath("/documentos/cobranca");
     revalidatePath(`/documentos/${projetoId}`);
     return { ok: true };
@@ -164,6 +175,8 @@ export async function registrarCobranca(projetoId: string, tipo?: string): Promi
     canal: "whatsapp",
     usuarioId: acesso.usuario.id,
   });
+  // A mensagem leva o link de acompanhamento.
+  await marcarPortalEnviado(acesso.usuario.empresaId, linha.projetoId);
   revalidatePath("/documentos/cobranca");
   revalidatePath(`/documentos/${projetoId}`);
   return { ok: true };
@@ -238,6 +251,48 @@ export async function registrarEnvioEnergisa(
       ? `Envio registrado com o número ${numero}. O projeto foi para "${nova.nome}".`
       : `Número da Energisa atualizado para ${numero}.`,
   };
+}
+
+/**
+ * O documento que o cliente mandou não serviu: sai da conta, com o motivo que ele
+ * vai ler. A tela volta com o botão de avisar pelo WhatsApp.
+ */
+export async function devolver(projetoId: string, documentoId: string, form: FormData): Promise<void> {
+  const escolhido = String(form.get("motivo") ?? "");
+  const escrito = String(form.get("detalhe") ?? "").trim();
+  const motivo = [escolhido, escrito].filter(Boolean).join(" ");
+  await decidirDocumento(projetoId, documentoId, "devolvido", (pedido) => devolverDocumento({ ...pedido, motivo }));
+}
+
+/** Foi devolvido por engano, ou serve assim mesmo. */
+export async function aceitar(projetoId: string, documentoId: string): Promise<void> {
+  await decidirDocumento(projetoId, documentoId, "aceito", aceitarDocumento);
+}
+
+/** O que os dois botões têm em comum: quem pode, e voltar para o dossiê com a resposta. */
+async function decidirDocumento(
+  projetoId: string,
+  documentoId: string,
+  feito: "devolvido" | "aceito",
+  fazer: (pedido: PedidoSobreDocumento) => Promise<RespostaSobreDocumento>,
+): Promise<void> {
+  const acesso = await exigirAcessoDocumentos();
+  if (!ehUuid(projetoId) || !ehUuid(documentoId)) redirect("/documentos");
+  const r = ehGestaoWeb(acesso.usuario.papel)
+    ? await fazer({
+        empresaId: acesso.usuario.empresaId,
+        projetoId,
+        documentoId,
+        usuarioId: acesso.usuario.id,
+        pode: acesso.pode,
+      })
+    : { erro: "Quem confere o documento do cliente é o escritório." };
+  revalidatePath(`/documentos/${projetoId}`);
+  revalidatePath("/documentos/cobranca");
+  revalidatePath("/esteira");
+  const resposta = new URLSearchParams("erro" in r ? { erro: r.erro } : { [feito]: documentoId });
+  if ("etapa" in r && r.etapa) resposta.set("etapa", r.etapa);
+  redirect(`/documentos/${projetoId}?${resposta}`);
 }
 
 /** O telefone que faltava no cadastro, direto da fila de cobrança. */

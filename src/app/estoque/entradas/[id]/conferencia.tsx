@@ -5,7 +5,7 @@ import { useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import type { LinhaDaEntrada } from "@/db/schema/estoque";
-import { quantidadeLegivel } from "@/estoque/regras";
+import { numeroEmTexto, quantidadeLegivel } from "@/estoque/regras";
 
 import { ORIGEM_ROTULO } from "../rotulos";
 
@@ -203,7 +203,7 @@ export function Conferencia({
                     />
                     <input type="hidden" name={`origem_${n}`} value={l.origem} />
                     <input type="hidden" name={`codigo_${n}`} value={l.codigo ?? ""} />
-                    <input type="hidden" name={`valor_${n}`} value={l.valorUnitario ?? ""} />
+                    <input type="hidden" name={`valor_${n}`} value={numeroEmTexto(l.valorUnitario)} />
                     <input type="hidden" name={`ean_${n}`} value={l.ean ?? ""} />
                   </td>
                   <td>
@@ -218,6 +218,9 @@ export function Conferencia({
                     />
                     {!l.nova && <span className={`es-origem ${l.origem}`}>{ORIGEM_ROTULO[l.origem] ?? l.origem}</span>}
                     {l.codigo && <span className="es-motivo">cód. {l.codigo}</span>}
+                    {l.valorUnitario !== null && (
+                      <span className="es-motivo">{l.valorUnitario.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} cada</span>
+                    )}
                     {l.motivo && !l.entra && <span className="es-motivo">{l.motivo}</span>}
                   </td>
                   <td>

@@ -41,6 +41,7 @@ import { DISPONIBILIDADE_KWH, ligacaoDoProjeto, ROTULO_LIGACAO, type Ligacao } f
 import { contextoDaProposta, montarEntrada, responsavelPadrao, ultimasPropostas } from "@/proposta/proposta-dados";
 import { diasCorridos, fraseDoTempo } from "@/projeto/tempo";
 import { FORMAS_PAGAMENTO, rotuloPagamento } from "@/projeto/pagamento";
+import { enderecoDoPortal, garantirPortais } from "@/portal/portal";
 import { db } from "@/db";
 import {
   comentario as comentarioTable,
@@ -62,6 +63,7 @@ import { PedirDadosDoCliente } from "../../esteira/pedir-dados";
 import { origemDoSite } from "../../origem";
 import { kWh, kWp } from "../../formatar";
 import {
+  anotarLinkDoCliente,
   anotarSerial,
   comentar,
   excluirProjetoCompleto,
@@ -72,6 +74,7 @@ import {
   salvarProjetoTecnico,
   salvarVistoria,
 } from "../actions";
+import { LinkDoCliente } from "./link-do-cliente";
 
 export const dynamic = "force-dynamic";
 
@@ -194,6 +197,14 @@ export default async function DetalheProjeto({
     (await db.query.empresa.findFirst({ where: eq(empresaTable.id, usuario.empresaId), columns: { nome: true } }))?.nome ??
     "nossa empresa";
 
+  // O link de acompanhamento do cliente vai no cabeçalho e dentro das mensagens daqui.
+  const origemSite = await origemDoSite();
+  const portal =
+    ator.gestao && projeto.situacao !== "cancelado"
+      ? ((await garantirPortais(usuario.empresaId, [projeto.id], usuario.id)).get(projeto.id) ?? null)
+      : null;
+  const acompanhar = portal ? enderecoDoPortal(origemSite, portal.token) : null;
+
   const diasNaEtapa = Math.floor((Date.now() - projeto.etapaDesde.getTime()) / 86_400_000);
   const indiceEtapa = etapas.findIndex((e) => e.id === projeto.etapaId);
   const primeira = indiceEtapa <= 0;
@@ -210,10 +221,9 @@ export default async function DetalheProjeto({
   let acaoDoGuia: React.ReactNode = null;
   const slug = projeto.etapa.slug;
   if (slug === "lead" && ator.gestao) {
-    const [ctxProposta, propostas, origemSite] = await Promise.all([
+    const [ctxProposta, propostas] = await Promise.all([
       contextoDaProposta(usuario.empresaId, { nome: usuario.nome }),
       ultimasPropostas(usuario.empresaId, [projeto.id]),
-      origemDoSite(),
     ]);
     acaoDoGuia = (
       <span className="grupo-botoes">
@@ -282,14 +292,13 @@ export default async function DetalheProjeto({
       </Link>
     ) : null;
   } else if (slug === "contrato" && ator.gestao) {
-    const [empresaDados, representantes, contratos, origemSite] = await Promise.all([
+    const [empresaDados, representantes, contratos] = await Promise.all([
       db.query.empresa.findFirst({
         where: eq(empresaTable.id, usuario.empresaId),
         columns: { nome: true, razaoSocial: true, cnpj: true, endereco: true, email: true },
       }),
       representantesDaEmpresa(usuario.empresaId),
       ultimosContratos(usuario.empresaId, [projeto.id]),
-      origemDoSite(),
     ]);
     acaoDoGuia = empresaDados ? (
       <div className="guia-contrato">
@@ -301,6 +310,7 @@ export default async function DetalheProjeto({
           representantes={representantes}
           whatsapp={numeroWhatsapp(projeto.cliente.telefone)}
           origemSite={origemSite}
+          acompanhar={acompanhar}
           origem="projeto"
           ehAdm={usuario.papel === "adm"}
           chave={`c|${ok ?? ""}|${erro ?? ""}`}
@@ -353,6 +363,17 @@ export default async function DetalheProjeto({
         }
         acoes={
           <>
+            {portal && (
+              <LinkDoCliente
+                projetoId={projeto.id}
+                cliente={cliente.nome}
+                telefone={cliente.telefone}
+                empresa={nomeDaEmpresa}
+                origem={origemSite}
+                portal={portal}
+                chave={`l|${portal.token}`}
+              />
+            )}
             {temDocumentos && (
               <Link href={`/documentos/${projeto.id}`} className="botao secundario">
                 <FolderOpen size={15} aria-hidden /> Dossiê
@@ -698,7 +719,14 @@ export default async function DetalheProjeto({
               <p className="erro">O CPF não confere (dígito errado?). Corrija ou deixe em branco.</p>
             )}
             {avisoCliente === "cpf-outro" && <p className="erro">Esse CPF já está no cadastro de outro cliente.</p>}
-            {ator.gestao && <PedirDadosDoCliente cliente={cliente} empresa={nomeDaEmpresa} />}
+            {ator.gestao && (
+              <PedirDadosDoCliente
+                cliente={cliente}
+                empresa={nomeDaEmpresa}
+                acompanhar={acompanhar}
+                anotar={anotarLinkDoCliente.bind(null, projeto.id)}
+              />
+            )}
             <form action={salvarCliente.bind(null, projeto.id)} className="form-ficha">
               <div className="dupla">
                 <label>

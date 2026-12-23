@@ -1,22 +1,10 @@
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { sql } from "drizzle-orm";
 
-import { like, sql } from "drizzle-orm";
-
-import { db, schema } from "@/db";
-import { lerEstadoEnvio } from "@/db/backup-remoto";
-import { senhaDoBackup } from "@/db/cofre-backup";
+import { db } from "@/db";
 import { accessToken, driveConfigurado } from "@/documentos/drive";
-import { lerEstadoColetor, usoDoDisco } from "@/sistema/alertas";
-import {
-  verificarAnexosPendentes,
-  verificarBackupExterno,
-  verificarBackupLocal,
-  verificarColetor,
-  verificarDisco,
-  verificarPortais,
-  type Verificacao,
-} from "@/sistema/saude";
+import { lerEstadoColetor } from "@/sistema/alertas";
+import { verificarColetor, verificarPortais, type Verificacao } from "@/sistema/saude";
+import { anexosPendentes, conferirCopias, contasQueColetam } from "@/sistema/vigia";
 
 export const dynamic = "force-dynamic";
 
@@ -67,55 +55,29 @@ async function verificarDrive(): Promise<Verificacao> {
   return resultado;
 }
 
-async function anexosPendentes(): Promise<Verificacao> {
+/** Uma consulta que falha vira uma linha da resposta, e não um erro 500 sem explicação. */
+async function conferir(nome: string, fazer: () => Promise<Verificacao>): Promise<Verificacao> {
   try {
-    const [r] = await db
-      .select({ quantidade: sql<number>`count(*)::int`, maisAntigo: sql<string | null>`min(${schema.osAnexo.criadoEm})` })
-      .from(schema.osAnexo)
-      .where(like(schema.osAnexo.caminho, "pendente://%"));
-    return verificarAnexosPendentes({ quantidade: r.quantidade, maisAntigo: r.maisAntigo ? new Date(r.maisAntigo) : null });
+    return await fazer();
   } catch {
-    return { nome: "anexos esperando o Drive", ok: false, detalhe: "não deu para contar" };
+    return { nome, ok: false, detalhe: "não deu para conferir" };
   }
 }
 
+/** Só o nome do fabricante: o apelido da conta é de quem cadastrou, e esta rota é pública. */
 async function coletaDosPortais(): Promise<Verificacao> {
-  try {
-    const contas = await db
-      .select({ fabricante: schema.contaPortal.fabricante, ultimaColetaEm: schema.contaPortal.ultimaColetaEm })
-      .from(schema.contaPortal)
-      .where(
-        sql`exists (select 1 from vinculo_portal v join usina u on u.id = v.usina_id
-          where v.conta_portal_id = ${schema.contaPortal.id} and u.arquivada_em is null)`,
-      );
-    // Só o nome do fabricante: o apelido da conta é de quem cadastrou, e esta rota é pública.
-    return verificarPortais(contas.map((c) => ({ apelido: c.fabricante, ultimaColetaEm: c.ultimaColetaEm })));
-  } catch {
-    return { nome: "coleta dos portais", ok: false, detalhe: "não deu para conferir" };
-  }
-}
-
-function copiaLocalMaisNova(): number | null {
-  try {
-    const tempos = readdirSync("backups")
-      .filter((n) => n.startsWith("selebi-") && n.endsWith(".sql.gz"))
-      .map((n) => statSync(join("backups", n)).mtimeMs);
-    return tempos.length ? Math.max(...tempos) : null;
-  } catch {
-    return null;
-  }
+  const contas = await contasQueColetam();
+  return verificarPortais(contas.map((c) => ({ apelido: c.fabricante, ultimaColetaEm: c.ultimaColetaEm })));
 }
 
 export async function GET() {
   const verificacoes = [
     await verificarBanco(),
     await verificarDrive(),
-    await anexosPendentes(),
+    await conferir("anexos esperando o Drive", anexosPendentes),
     verificarColetor(lerEstadoColetor()),
-    await coletaDosPortais(),
-    verificarBackupLocal(copiaLocalMaisNova()),
-    verificarBackupExterno(Boolean(senhaDoBackup()), lerEstadoEnvio()),
-    verificarDisco(usoDoDisco("/")),
+    await conferir("coleta dos portais", coletaDosPortais),
+    ...conferirCopias(),
   ];
   const ok = verificacoes.every((v) => v.ok);
   return Response.json(

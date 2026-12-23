@@ -28,10 +28,12 @@ import {
   marcarRepetidos,
   normalizarUnidade,
   numeroBr,
+  numeroEmTexto,
   quantidadeValida,
   saldoDe,
   situacaoDoSaldo,
   sugerirItem,
+  valorEmReais,
 } from "./regras";
 
 type Confere = (condicao: boolean, o_que: string) => void;
@@ -259,6 +261,13 @@ export function testarEstoque(confere: Confere, _igual?: Igual): void {
   igual(itemPeloCodigo("mc4", prateleira)?.id, "a", "ou pelo código do fornecedor");
   igual(itemPeloCodigo("0000000000000", prateleira), null, "código que ninguém tem: nada");
   igual(sugerirItem({ descricao: "QUALQUER COISA", codigo: null, ean: "7891234567895" }, [{ ...prateleira[0], modeloEquipamentoId: null }], []).itemId, "a", "a nota acha o item pelo EAN antes do nome");
+
+  // ---------------------------------------------------------------- números que viajam como texto
+  igual(numeroBr(numeroEmTexto(3.875)), 3.875, "cabo a R$ 3,875 o metro não vira R$ 3.875,00 na ida e volta");
+  igual([numeroEmTexto(1234.5), numeroEmTexto(40), numeroEmTexto(null)], ["1234,5", "40", ""], "número em texto usa vírgula e não tem milhar");
+  igual([numeroBr("1.234"), numeroBr("12.500"), numeroBr("0.500"), numeroBr("1.234,5")], [1234, 12500, 0.5, 1234.5], "ponto de milhar, menos quando começa por zero");
+  igual([valorEmReais("R$ 1.234,56"), valorEmReais("12,5"), valorEmReais("0"), valorEmReais("3,875")], [1234.56, 12.5, 0, 3.88], "valor em reais, em centavos");
+  igual([valorEmReais("abc"), valorEmReais("-5"), valorEmReais("99999999999")], [null, null, null], "o que não é valor é recusado");
 
   // ---------------------------------------------------------------- planilha
   const csv = lerCsv("Relatório de estoque;;\nProduto;Qtd;Un;Custo unit.;Cód. barras\n\"Cabo solar 6mm; preto\";120;MT;5,50;7891234567895\nConector MC4;40;PAR;9,9;\nDisjuntor 40A;;UN;30;\nTOTAL;160;;;\n");

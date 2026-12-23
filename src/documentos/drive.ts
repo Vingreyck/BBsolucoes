@@ -151,8 +151,29 @@ export async function acharPasta(
   return dados.files[0] ?? null;
 }
 
-/** Acha a pasta, e cria se não existir. */
-export async function garantirPasta(nome: string, paiId: string): Promise<string> {
+// No globalThis: o Next pode carregar este módulo mais de uma vez, e a fila é uma só.
+const emCurso: Map<string, Promise<string>> = ((globalThis as Record<string, unknown>).__selebiPastas ??= new Map()) as Map<
+  string,
+  Promise<string>
+>;
+
+/**
+ * Acha a pasta, e cria se não existir.
+ *
+ * O Drive aceita duas pastas com o mesmo nome no mesmo lugar. Dois envios juntos
+ * (duas fotos da mesma OS, a frente e o verso do documento) procurariam os dois,
+ * não achariam, e criariam uma cada: o segundo espera a busca do primeiro.
+ */
+export function garantirPasta(nome: string, paiId: string): Promise<string> {
+  const chave = `${paiId}/${nome}`;
+  const jaVai = emCurso.get(chave);
+  if (jaVai) return jaVai;
+  const pasta = acharOuCriar(nome, paiId).finally(() => emCurso.delete(chave));
+  emCurso.set(chave, pasta);
+  return pasta;
+}
+
+async function acharOuCriar(nome: string, paiId: string): Promise<string> {
   const existente = await acharPasta(nome, paiId);
   if (existente) return existente.id;
 

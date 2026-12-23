@@ -59,9 +59,17 @@ export interface Exigencia {
   etapa: { ordem: number };
 }
 
-/** Está na pasta, mas não vale como entregue: arquivo de trabalho ou o que voltou para o cliente. */
+/**
+ * Está na pasta, mas não vale como entregue: arquivo de trabalho, o que voltou
+ * para o cliente, e o papel assinado que ele mandou pelo link e ninguém conferiu.
+ */
 export function naoConta(status: string): boolean {
-  return status === "trabalho" || status === "devolvido";
+  return status === "trabalho" || status === "devolvido" || status === "conferir";
+}
+
+/** Os tipos que chegaram pelo link e esperam o escritório aceitar: não se cobra de novo de quem já mandou. */
+export function esperandoConferir(docs: { tipo: string; status: string }[]): Set<string> {
+  return new Set(docs.filter((d) => d.status === "conferir").map((d) => d.tipo));
 }
 
 /**

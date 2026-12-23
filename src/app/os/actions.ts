@@ -9,6 +9,7 @@ import { db, schema } from "@/db";
 import { corrigirMaterial, registrarMaterial, removerMaterial, usarPrevisto } from "@/estoque/baixa";
 import { ErroOs, exigirAtorWeb, exigirGestaoWeb } from "@/os/acesso";
 import { anexar, removerAnexo, type CategoriaAnexo } from "@/os/anexos";
+import { registrarAvisoDaVisita } from "@/os/aviso-cliente";
 import {
   abrirRetorno,
   agendarVisitaDeVolta,
@@ -296,6 +297,16 @@ export async function renovarLinkAction(osId: string): Promise<void> {
   });
   revalidatePath(`/os/${osId}`);
   redirect(destino(`/os/${osId}`, m) + "#relatorio");
+}
+
+/** A mensagem da visita foi para o cliente (o botão que abre o WhatsApp chama isto em seguida). */
+export async function avisarClienteAction(osId: string): Promise<void> {
+  const ator = await exigirAtorWeb();
+  await registrarAvisoDaVisita(ator, osId).catch((e) => {
+    if (!(e instanceof ErroOs)) throw e;
+  });
+  revalidatePath(`/os/${osId}`);
+  revalidatePath("/os/agenda");
 }
 
 export async function comentarOsAction(osId: string, form: FormData): Promise<void> {

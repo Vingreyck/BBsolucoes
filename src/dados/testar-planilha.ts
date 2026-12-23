@@ -26,13 +26,14 @@ export async function testarPlanilha(confere: Confere): Promise<void> {
   const itens = livro.addWorksheet("Itens");
   itens.addRow(["Código", "Descrição", "Preço"]);
   itens.addRow(["DJ40", "Disjuntor 40A", 32.5]);
-  itens.addRow(["CB6", "Cabo 6 mm", 4.1]);
+  itens.addRow(["CB6", "Cabo 6 mm", 3.875]);
   const xlsx = Buffer.from(await livro.xlsx.writeBuffer());
 
   const primeira = await linhasDoXlsx(xlsx, "primeira");
   confere(primeira.length === 1 && primeira[0][0] === "Lista de preços", "planilha: a primeira aba");
   const maior = await linhasDoXlsx(xlsx, "maior");
-  confere(maior.length === 3 && maior[1][1] === "Disjuntor 40A" && maior[1][2] === "32.5", "planilha: a aba com mais linhas");
+  confere(maior.length === 3 && maior[1][1] === "Disjuntor 40A" && maior[1][2] === "32,5", "planilha: a aba com mais linhas");
+  confere(maior[2][2] === "3,875", "planilha: três casas saem com vírgula, para não virar milhar");
 
   const aberto = tamanhoAberto(xlsx);
   confere(aberto > xlsx.length, `planilha: aberta (${aberto}) é maior que o zip (${xlsx.length})`);

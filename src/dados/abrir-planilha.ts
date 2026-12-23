@@ -2,6 +2,8 @@ import { inflateRawSync } from "node:zlib";
 
 import ExcelJS from "exceljs";
 
+import { numeroEmTexto } from "@/estoque/regras";
+
 /**
  * Abre a planilha que alguém enviou pela tela (carga inicial do estoque, lista
  * de preços do distribuidor) e devolve as linhas como texto.
@@ -75,11 +77,15 @@ export function tamanhoAberto(zip: Buffer, teto = ABERTA_MAXIMA): number {
   return total;
 }
 
-/** A célula do ExcelJS como texto (fórmula vira o resultado; texto rico, o texto). */
+/**
+ * A célula do ExcelJS como texto (fórmula vira o resultado; texto rico, o texto).
+ * Número sai com vírgula: "3.875" seria lido como três mil oitocentos e setenta e cinco.
+ */
 function celula(v: unknown): string {
   if (v === null || v === undefined) return "";
+  if (typeof v === "number") return numeroEmTexto(v);
   if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "object" && "result" in v) return String((v as { result: unknown }).result ?? "");
+  if (typeof v === "object" && "result" in v) return celula((v as { result: unknown }).result);
   if (typeof v === "object" && "richText" in v) return (v as { richText: { text: string }[] }).richText.map((r) => r.text).join("");
   if (typeof v === "object" && "text" in v) return String((v as { text: unknown }).text ?? "");
   return String(v);

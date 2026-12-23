@@ -3225,9 +3225,14 @@ html[data-tema="escuro"] .mapa .leaflet-tile-pane {
 
 /* ---- números do dia ---------------------------------------------------- */
 
+/* Seis números: os seis numa linha quando cabem (1028px); se não, três e três,
+   em vez de cinco e um sozinho embaixo. No celular, de dois em dois. */
 .indicadores {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(
+    auto-fit,
+    minmax(max(160px, min((100% - 1.7rem) / 3, (1028px - 100%) * 999)), 1fr)
+  );
   gap: 0.85rem;
   margin: 1rem 0 1.25rem;
 }
@@ -4178,84 +4183,6 @@ html[data-tema="escuro"] .mapa .leaflet-tile-pane {
   background: var(--warn-soft);
   color: var(--warn);
   border: 1px solid color-mix(in srgb, var(--warn) 25%, transparent);
-}
-
-/* ---- segundo fator (código do aplicativo autenticador) ---- */
-
-.mfa-passos {
-  margin: 0 0 1.25rem;
-  padding-left: 1.2rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  font-size: 0.86rem;
-  line-height: 1.45;
-  color: var(--ink-2);
-}
-
-.mfa-qr-caixa {
-  display: flex;
-  justify-content: center;
-  margin: 0.7rem 0 0.4rem;
-}
-
-.mfa-qr {
-  width: 11.5rem;
-  height: 11.5rem;
-  border-radius: 8px;
-  border: 1px solid var(--line);
-}
-
-.mfa-manual {
-  font-size: 0.8rem;
-}
-
-.mfa-manual summary {
-  cursor: pointer;
-  color: var(--ink-3);
-}
-
-.mfa-manual code {
-  display: inline-block;
-  margin-top: 0.3rem;
-  padding: 0.15rem 0.4rem;
-  border-radius: 6px;
-  background: var(--surface-2);
-  font-size: 0.82rem;
-  letter-spacing: 0.04em;
-  user-select: all;
-}
-
-.acesso-form .entrada input[name="codigo"] {
-  font-size: 1.35rem;
-  letter-spacing: 0.3em;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.mfa-confiar {
-  display: flex;
-  gap: 0.6rem;
-  align-items: flex-start;
-  font-size: 0.82rem;
-  line-height: 1.4;
-  color: var(--ink-2);
-  cursor: pointer;
-}
-
-.mfa-confiar input {
-  margin-top: 0.15rem;
-  flex-shrink: 0;
-}
-
-.link-botao {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  color: inherit;
-  text-decoration: underline;
-  cursor: pointer;
 }
 
 .acesso-ajuda {
@@ -6670,6 +6597,8 @@ main > .cartoes {
   padding: 0.85rem 1rem;
   border-radius: var(--raio);
   gap: 0.4rem;
+  /* O cartão curto fica da altura do vizinho, sem espalhar as linhas. */
+  align-content: start;
 }
 
 .cartao-orfa h3 {
@@ -7741,8 +7670,14 @@ a.funil-rotulo:hover {
   vertical-align: middle;
 }
 
+/* o nome e a etapa quebram linha: sem isso a tabela passava da folha em notebook
+   comum, e o botão de cobrar saía da tela */
+.tabela-cobranca td:not(.col-acao) {
+  white-space: normal;
+}
+
 .tabela-cobranca td:nth-child(2) {
-  min-width: 21rem;
+  min-width: 17rem;
 }
 
 .sem-telefone {
@@ -8303,6 +8238,10 @@ a.funil-rotulo:hover {
   font-size: 0.72rem;
   line-height: 1.35;
 }
+.cartao-projeto-falta a {
+  color: var(--accent);
+  font-weight: 600;
+}
 
 .cartao-projeto-rodape {
   display: flex;
@@ -8513,6 +8452,8 @@ a.funil-rotulo:hover {
 }
 
 .cartao-os .linha1 {
+  flex-wrap: wrap;
+  row-gap: 0;
   justify-content: space-between;
   font-variant-numeric: tabular-nums;
 }
@@ -12719,6 +12660,64 @@ textarea {
   padding: 0.4rem 1rem 0.8rem;
 }
 
+/* O ajuste do período, embaixo do nome: explica a conta da linha sem ocupar coluna. */
+/* Nome comprido quebra em duas linhas: a última coluna é o valor total, e não
+   pode sair da folha numa tela de notebook. */
+.lista .tabela td.rel-nome {
+  min-width: 11rem;
+  white-space: normal;
+}
+.lista-barra select.rel-escolha {
+  max-width: 19rem;
+}
+.rel-ajuste {
+  display: block;
+  font-size: 0.74rem;
+  color: var(--ink-3);
+}
+
+/* ---- valores dos itens: um campo por linha, salvos de uma vez */
+.lista .tabela.tabela-valores {
+  min-width: 560px;
+}
+.lista .tabela.tabela-valores td:first-child {
+  white-space: normal;
+}
+.tabela-valores .es-campo {
+  max-width: 9rem;
+  margin-left: auto;
+}
+/* No celular o campo tem de aparecer sem arrastar a tabela; a soma fica no rodapé. */
+@media (max-width: 640px) {
+  .lista .tabela.tabela-valores {
+    min-width: 0;
+  }
+  .tabela-valores th:last-child,
+  .tabela-valores td:last-child {
+    display: none;
+  }
+  .lista .tabela.tabela-valores th {
+    white-space: normal;
+  }
+  .tabela-valores .es-campo {
+    width: 6.5rem;
+  }
+}
+.valores-rodape {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  position: sticky;
+  bottom: 0;
+  padding: 0.7rem 1rem;
+  border-top: 1px solid var(--line-soft);
+  background: var(--surface);
+  font-size: 0.86rem;
+  color: var(--ink-2);
+}
+
 .lista .tabela td.rel-materiais {
   white-space: normal;
 }
@@ -12851,7 +12850,7 @@ textarea {
   border-top: 1px solid var(--line-soft);
 }
 
-.aviso {
+.aviso-item {
   position: relative;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -12862,8 +12861,8 @@ textarea {
   text-decoration: none;
 }
 
-.aviso:hover,
-.aviso:focus-visible {
+.aviso-item:hover,
+.aviso-item:focus-visible {
   background: var(--surface-2);
 }
 
@@ -12896,14 +12895,14 @@ textarea {
   line-height: 1.45;
 }
 
-.aviso time {
+.aviso-item time {
   padding-top: 0.1rem;
   color: var(--ink-3);
   font-size: 0.75rem;
   white-space: nowrap;
 }
 
-.aviso.por-ler::before {
+.aviso-item.por-ler::before {
   content: "";
   position: absolute;
   inset: 0 auto 0 0;
@@ -12911,12 +12910,12 @@ textarea {
   background: var(--energia);
 }
 
-.aviso.por-ler .aviso-icone {
+.aviso-item.por-ler .aviso-icone {
   background: var(--accent-soft);
   color: var(--accent);
 }
 
-.aviso.por-ler .aviso-texto > strong {
+.aviso-item.por-ler .aviso-texto > strong {
   font-weight: 650;
 }
 
@@ -12931,4 +12930,878 @@ textarea {
     left: 0.75rem;
     width: auto;
   }
+}
+
+/* ==== Acompanhamento do cliente (/acompanhar), 23/12/2026 ================
+   Página pública, aberta no celular a partir do WhatsApp: uma coluna, campo com
+   letra de 16px (abaixo disso o iPhone dá zoom) e alvo de toque de 48px. O sol
+   da marca marca o passo de agora; o cobre, o que já foi feito. */
+.ac {
+  min-height: 100vh;
+  padding: 0 1rem 3rem;
+  font-size: 1rem;
+  background:
+    radial-gradient(760px 400px at 50% -140px, color-mix(in srgb, var(--sol) 24%, transparent), transparent 70%),
+    var(--bg);
+}
+
+.ac > * {
+  max-width: 600px;
+  margin-inline: auto;
+}
+
+.ac-topo {
+  padding: 1.35rem 0.15rem 1.6rem;
+}
+
+/* a logo é feita para o papel: no tema escuro ela precisa do fundo branco */
+.ac-marca img {
+  display: block;
+  max-width: 190px;
+  max-height: 52px;
+  padding: 0.35rem 0.6rem;
+  background: #fff;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--raio-p);
+}
+
+.ac-marca strong {
+  font-family: var(--fonte-titulo);
+  font-size: 1.1rem;
+}
+
+.ac-ola {
+  margin: 1.5rem 0 0.2rem;
+  color: var(--ink-2);
+}
+
+.ac-topo h1,
+.ac-aviso-cheio h1 {
+  margin: 0;
+  font-family: var(--fonte-titulo);
+  font-size: clamp(1.6rem, 7vw, 2.05rem);
+  line-height: 1.16;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.ac-resumo {
+  margin: 0.6rem 0 0;
+  font-size: 1.05rem;
+  color: var(--ink-2);
+  text-wrap: pretty;
+}
+
+.ac-trilha {
+  margin-top: 1.35rem;
+}
+
+.ac-trilha-barras {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 5px;
+}
+
+.ac-trilha-barras span {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.ac-trilha-barras .ac-feito {
+  background: var(--energia);
+}
+
+.ac-trilha-barras .ac-agora {
+  background: var(--sol);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--sol) 32%, transparent);
+}
+
+.ac-trilha-texto {
+  display: block;
+  margin-top: 0.7rem;
+  font-size: 0.88rem;
+  color: var(--ink-2);
+}
+
+.ac-resposta {
+  display: flex;
+  gap: 0.6rem;
+  margin-bottom: 1rem;
+  padding: 0.85rem 1rem;
+  border-radius: var(--raio);
+  font-weight: 500;
+  scroll-margin-top: 1rem;
+}
+
+.ac-resposta svg {
+  flex: none;
+  margin-top: 0.15rem;
+}
+
+.ac-resposta.ac-ok {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.ac-resposta.ac-ruim {
+  color: var(--crit);
+  background: var(--crit-soft);
+}
+
+.ac-cartao {
+  margin-bottom: 1rem;
+  padding: 1.15rem;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+}
+
+.ac-destaque {
+  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
+  box-shadow: var(--shadow-alta);
+}
+
+.ac-cartao h2 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0 0 0.75rem;
+  font-family: var(--fonte-titulo);
+  font-size: 1.12rem;
+  letter-spacing: -0.01em;
+}
+
+.ac-cartao h2 svg {
+  flex: none;
+  color: var(--accent);
+}
+
+.ac-cartao p {
+  margin: 0 0 0.85rem;
+  color: var(--ink-2);
+}
+
+.ac-cartao ul,
+.ac-cartao ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ac-aviso-cheio {
+  margin-top: 16vh;
+  padding: 2rem 1.5rem;
+  text-align: center;
+}
+
+.ac-aviso-cheio svg {
+  color: var(--ink-3);
+}
+
+.ac-aviso-cheio p {
+  margin: 0.6rem 0 0;
+}
+
+.ac-pedidos > li + li {
+  margin-top: 1.25rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ac-pedidos h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin: 0 0 0.15rem;
+  font-size: 1.02rem;
+  font-weight: 650;
+}
+
+.ac-cartao .ac-devolvido {
+  display: flex;
+  gap: 0.55rem;
+  padding: 0.7rem 0.8rem;
+  color: var(--ink);
+  background: var(--warn-soft);
+  border-radius: var(--raio-p);
+}
+
+.ac-devolvido svg {
+  flex: none;
+  margin-top: 0.25rem;
+  color: var(--warn);
+}
+
+.ac-botao {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding: 0.6rem 1.15rem;
+  font: inherit;
+  font-weight: 600;
+  color: #fff;
+  text-decoration: none;
+  cursor: pointer;
+  background: linear-gradient(180deg, var(--acao-topo), var(--acao-base));
+  border: 1px solid var(--acao-borda);
+  border-radius: 10px;
+  box-shadow:
+    0 1px 2px rgba(17, 20, 24, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition:
+    filter 0.15s var(--ease),
+    transform 0.1s var(--ease);
+}
+
+.ac-botao:hover {
+  filter: brightness(1.08);
+}
+
+.ac-botao:active {
+  transform: translateY(1px);
+}
+
+.ac-botao-fraco {
+  font-weight: 500;
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+
+.ac-botao-whatsapp {
+  background: linear-gradient(180deg, #23a058, #1c8a4a);
+  border-color: #17783f;
+}
+
+/* o campo de verdade fica escondido, mas é ele que recebe o foco do teclado */
+.ac-envio {
+  position: relative;
+}
+
+.ac-arquivo {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  clip-path: inset(50%);
+}
+
+.ac-arquivo:focus-visible ~ .ac-acoes label {
+  outline: 2px solid var(--cobre);
+  outline-offset: 2px;
+}
+
+.ac-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.ac-cartao .ac-escolhidos {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 0.65rem;
+  margin-bottom: 0.9rem;
+}
+
+.ac-escolhidos li {
+  position: relative;
+  min-width: 0;
+}
+
+.ac-escolhidos img,
+.ac-escolhido-icone {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  object-fit: cover;
+  color: var(--ink-3);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--raio-p);
+}
+
+.ac-escolhido-nome {
+  display: block;
+  margin-top: 0.25rem;
+  overflow: hidden;
+  font-size: 0.75rem;
+  color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ac-escolhidos button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  color: #fff;
+  cursor: pointer;
+  background: rgba(17, 20, 24, 0.74);
+  border: 0;
+  border-radius: 50%;
+}
+
+.ac-progresso {
+  display: grid;
+  gap: 0.45rem;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+
+.ac-barra {
+  display: block;
+  height: 8px;
+  overflow: hidden;
+  background: var(--surface-3);
+  border-radius: 4px;
+}
+
+.ac-barra span {
+  display: block;
+  height: 100%;
+  background: var(--energia);
+  transition: width 0.2s linear;
+}
+
+.ac-cartao .ac-erro {
+  margin: 0.75rem 0 0;
+  font-weight: 500;
+  color: var(--crit);
+}
+
+.ac-campo {
+  display: grid;
+  gap: 0.3rem;
+  margin-bottom: 0.85rem;
+  font-size: 0.92rem;
+  font-weight: 550;
+}
+
+.ac-campo small {
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.ac-campo input,
+.ac-campo select {
+  width: 100%;
+  min-height: 48px;
+  padding: 0.55rem 0.8rem;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.ac-campo input:focus-visible,
+.ac-campo select:focus-visible {
+  outline: 2px solid var(--cobre);
+  outline-offset: 1px;
+}
+
+.ac-campo input::placeholder {
+  color: var(--ink-3);
+}
+
+.ac-dados {
+  margin-top: 0.85rem;
+}
+
+.ac-dupla {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+.ac-visitas li {
+  display: grid;
+  gap: 0.1rem;
+  color: var(--ink-2);
+}
+
+.ac-visitas li + li {
+  margin-top: 0.85rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ac-visitas strong {
+  color: var(--ink);
+}
+
+.ac-numeros {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin: 0 0 1.1rem;
+}
+
+.ac-numeros dt {
+  font-size: 0.85rem;
+  color: var(--ink-3);
+}
+
+.ac-numeros dd {
+  margin: 0.1rem 0 0;
+  font-family: var(--fonte-titulo);
+  font-size: 1.6rem;
+  letter-spacing: -0.02em;
+}
+
+.ac-numeros dd small {
+  font-size: 0.9rem;
+  color: var(--ink-2);
+}
+
+.ac-passos li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
+  gap: 0.75rem;
+  padding-bottom: 1rem;
+  line-height: 26px;
+  color: var(--ink-3);
+}
+
+.ac-passos li:last-child {
+  padding-bottom: 0;
+}
+
+.ac-passos li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 28px;
+  bottom: -2px;
+  left: 12px;
+  width: 2px;
+  background: var(--line);
+}
+
+.ac-passos li.ac-feito:not(:last-child)::before {
+  background: var(--energia);
+}
+
+.ac-passo-marca {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--surface);
+  background: var(--surface);
+  border: 2px solid var(--line);
+  border-radius: 50%;
+}
+
+.ac-passos .ac-feito .ac-passo-marca {
+  background: var(--energia);
+  border-color: var(--energia);
+}
+
+.ac-passos .ac-agora .ac-passo-marca {
+  border-color: var(--energia);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.ac-passos .ac-agora .ac-passo-marca::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  background: var(--sol);
+  border-radius: 50%;
+}
+
+.ac-passos .ac-feito .ac-passo-nome {
+  color: var(--ink-2);
+}
+
+.ac-passos .ac-agora .ac-passo-nome {
+  font-weight: 650;
+  color: var(--ink);
+}
+
+.ac-passo-quando {
+  font-size: 0.86rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ac-recebidos li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  align-items: baseline;
+  padding: 0.4rem 0;
+}
+
+.ac-recebidos svg {
+  align-self: center;
+  color: var(--ok);
+}
+
+.ac-recebidos small {
+  font-size: 0.82rem;
+  color: var(--ink-3);
+}
+
+.ac-dobra {
+  margin-top: 0.85rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.ac-dobra summary {
+  padding: 0.55rem 0;
+  font-weight: 600;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.ac-links a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 550;
+  color: var(--accent);
+}
+
+.ac-pe {
+  padding-top: 0.5rem;
+  text-align: center;
+}
+
+.ac-pe p {
+  margin: 1.1rem auto 0;
+  max-width: 46ch;
+  font-size: 0.85rem;
+  color: var(--ink-3);
+}
+
+@media (max-width: 480px) {
+  .ac-acoes .ac-botao,
+  .ac-dados .ac-botao,
+  .ac-destaque > .ac-botao,
+  .ac-pe .ac-botao {
+    flex: 1 1 auto;
+    width: 100%;
+  }
+
+  .ac-recebidos li {
+    grid-template-columns: 18px minmax(0, 1fr);
+  }
+
+  .ac-recebidos small {
+    grid-column: 2;
+  }
+}
+
+/* ==== Devolver um documento, e o link do cliente (23/12/2026) ============= */
+
+/* o que chegou e não serviu, no cartão do documento que falta */
+.cartao-documento-voltou {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--warn);
+}
+
+.cartao-documento-voltou svg {
+  flex: none;
+  margin-top: 0.15rem;
+}
+
+/* a resposta do que se fez, com o próximo passo ao lado */
+.aviso-com-acao {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+}
+
+/* a pasta do dossiê: quatro colunas que quebram linha, com as ações sempre à vista */
+.tabela-pasta td:not(.col-acao) {
+  white-space: normal;
+}
+
+.tabela-pasta .nome-arquivo {
+  max-width: 21rem;
+}
+
+.versao-do-arquivo {
+  margin-left: 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.motivo-devolvido {
+  display: block;
+  max-width: 34ch;
+  margin-top: 0.25rem;
+  color: var(--ink-3);
+  text-wrap: pretty;
+}
+
+.acoes-do-arquivo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem 0.9rem;
+}
+
+.acoes-do-arquivo form {
+  display: contents;
+}
+
+.form-agendar-coluna .entrada textarea {
+  width: 100%;
+  min-height: 4.2rem;
+  resize: vertical;
+}
+
+.link-do-cliente {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.link-do-cliente .nota {
+  margin: 0;
+}
+
+.link-do-cliente-endereco {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.84rem;
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--raio-p);
+}
+
+/* o endereço é comprido: quebra em qualquer letra, e um clique seleciona inteiro */
+.link-do-cliente-endereco > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.link-do-cliente-acoes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+/* ---- Início: "Para você hoje" --------------------------------------------- */
+
+.para-voce {
+  margin-top: 1.25rem;
+  padding: 0.95rem 0.6rem 0.6rem;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--raio);
+  box-shadow: var(--shadow);
+}
+
+.para-voce h2 {
+  margin: 0 0 0.45rem;
+  padding: 0 0.6rem;
+  font-size: 0.95rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.para-voce ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr));
+  gap: 0.1rem 0.75rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.para-voce-item {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.75rem;
+  height: 100%;
+  min-height: 52px;
+  padding: 0.5rem 0.6rem;
+  border-radius: var(--raio-p);
+  color: var(--ink);
+  text-decoration: none;
+  transition: background 0.12s;
+}
+
+.para-voce-item:hover {
+  background: var(--surface-2);
+}
+
+.para-voce-item > svg {
+  color: var(--ink-3);
+}
+
+.para-voce-icone {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--raio-p);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.para-voce-item.tom-atencao .para-voce-icone {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.para-voce-item.tom-perigo .para-voce-icone {
+  background: var(--crit-soft);
+  color: var(--crit);
+}
+
+.para-voce-texto {
+  display: grid;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.para-voce-texto strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.para-voce-texto small {
+  color: var(--ink-3);
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+
+.para-voce summary {
+  width: fit-content;
+  margin: 0.2rem 0 0.1rem;
+  padding: 0.35rem 0.6rem;
+  border-radius: var(--raio-p);
+  color: var(--accent);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.para-voce-em-dia {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0 0.6rem 0.35rem;
+  color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.para-voce-em-dia svg {
+  color: var(--ok);
+}
+
+/* ---- agenda: confirmar as visitas de amanhã --------------------------------- */
+
+.confirmar-visitas {
+  margin: 1.25rem clamp(1rem, 3vw, 2rem) 0;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--raio);
+  box-shadow: var(--shadow);
+}
+
+.confirmar-visitas h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.8rem 1.1rem;
+  font-size: 0.95rem;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.confirmar-visitas h2 svg {
+  color: var(--accent);
+}
+
+.confirmar-visitas ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.confirmar-visitas li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.9rem;
+  padding: 0.55rem 1.1rem;
+  border-top: 1px solid var(--line-soft);
+}
+
+.confirmar-visitas-hora {
+  min-width: 2.9rem;
+  font-size: 0.9rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.confirmar-visitas-quem {
+  display: grid;
+  flex: 1 1 8.5rem;
+  gap: 0.05rem;
+  min-width: 0;
+}
+
+.confirmar-visitas-quem a {
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.confirmar-visitas-quem a:hover {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.confirmar-visitas-quem small {
+  color: var(--ink-3);
+  font-size: 0.78rem;
+}
+
+.confirmar-visitas-feito {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--ok);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
 }

@@ -6,9 +6,11 @@ import {
   ExternalLink,
   FileWarning,
   FolderOpen,
+  Hourglass,
   KanbanSquare,
   Send,
   Sparkles,
+  Undo2,
 } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -16,13 +18,21 @@ import { notFound } from "next/navigation";
 import { ehUuid } from "@/app-movel/http";
 import { exigirAcessoDocumentos } from "@/auth/permissao";
 import { db, schema } from "@/db";
-import { linkWhatsapp, mensagemDeCobranca, numeroWhatsapp, tiposEntregues } from "@/documentos/cobranca";
+import { dataBr } from "@/datas";
+import { esperandoConferir, linkWhatsapp, mensagemDeCobranca, numeroWhatsapp, tiposEntregues } from "@/documentos/cobranca";
+import { podeAceitar, podeDevolver } from "@/documentos/devolver";
 import { driveConfigurado } from "@/documentos/drive";
 import { filaDeCobranca } from "@/documentos/fila-cobranca";
 import { COBRAR_NO_CARTAO, ORIGEM_AUTOMATICA, ROTULO_DOCUMENTO } from "@/documentos/rotulos";
 import { pacoteDeEnvio } from "@/energisa/envio-pacote";
+import { ehGestaoWeb } from "@/os/acesso";
+import { enderecoDoPortal, garantirPortais } from "@/portal/portal";
+import { mensagemDeDevolucao, MOTIVOS_DE_DEVOLUCAO } from "@/portal/regras";
 
 import { Cabecalho, Caminho, Cartao, Vazio } from "../../_ui";
+import { BotaoDialogo } from "../../_ui/dialogo";
+import { origemDoSite } from "../../origem";
+import { aceitar, devolver } from "../actions";
 import { BotaoCobrar } from "../cobranca/botao-cobrar";
 import { EnvioDocumento } from "./envio";
 import { AbrirNoPortal, CopiarValor, JaEnviei } from "./envio-energisa";
@@ -34,6 +44,8 @@ const STATUS_ROTULO: Record<string, string> = {
   trabalho: "arquivo de trabalho",
   aguardando_assinatura: "falta assinar",
   assinado: "assinado",
+  devolvido: "devolvido",
+  conferir: "a conferir",
 };
 
 /**
@@ -46,12 +58,14 @@ const STATUS_ROTULO: Record<string, string> = {
  */
 export default async function Dossie({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ devolvido?: string; aceito?: string; etapa?: string; erro?: string }>;
 }) {
   const acesso = await exigirAcessoDocumentos();
   const usuario = acesso.usuario;
-  const { id } = await params;
+  const [{ id }, resposta] = await Promise.all([params, searchParams]);
   // O que vem no endereço é palpite de quem digita: id malformado é 404, não erro.
   if (!ehUuid(id)) notFound();
 
@@ -91,6 +105,7 @@ export default async function Dossie({
         nomeArquivo: true,
         projetoId: true,
         linkDrive: true,
+        devolvidoMotivo: true,
       },
     }),
   ]);
@@ -126,7 +141,8 @@ export default async function Dossie({
       nomeArquivo: d.nomeArquivo,
       linkDrive: d.linkDrive,
       daVenda: true,
-      enviadoPor: d.enviadoPor?.nome ?? null,
+      enviadoPor: d.enviadoPeloCliente ? `o cliente, pelo link, em ${dataBr(d.criadoEm)}` : (d.enviadoPor?.nome ?? null),
+      motivo: d.devolvidoMotivo,
     })),
     ...daPessoa.map((d) => ({
       id: d.id,
@@ -137,6 +153,7 @@ export default async function Dossie({
       linkDrive: d.linkDrive,
       daVenda: false,
       enviadoPor: null,
+      motivo: d.devolvidoMotivo,
     })),
   ].sort((a, b) => a.tipo.localeCompare(b.tipo) || b.versao - a.versao);
 
@@ -186,7 +203,36 @@ export default async function Dossie({
     where: eq(schema.empresa.id, usuario.empresaId),
     columns: { nome: true },
   });
+  const nomeDaEmpresa = empresa?.nome ?? "nossa empresa";
   const whatsCliente = numeroWhatsapp(projeto.cliente.telefone);
+  // O link do cliente vai em toda mensagem: por ele o documento já cai nesta pasta.
+  // Só na mão do escritório: o link leva ao contrato, que o técnico não vê.
+  const doEscritorio = ehGestaoWeb(usuario.papel);
+  const [portais, origem] = await Promise.all([
+    garantirPortais(usuario.empresaId, doEscritorio ? [projeto.id] : [], usuario.id),
+    origemDoSite(),
+  ]);
+  const portal = portais.get(projeto.id);
+  const linkDoCliente = portal ? enderecoDoPortal(origem, portal.token) : null;
+
+  /** Conferir o que o cliente mandou é do escritório: o técnico sobe a foto, mas não devolve. */
+  const confere = doEscritorio && projeto.situacao === "em_andamento";
+  /** O papel assinado que chegou pelo link e ninguém abriu ainda. */
+  const chegou = esperandoConferir(visiveis);
+  const avisoDeDevolucao = (d: { tipo: string; motivo: string | null }) =>
+    whatsCliente && linkDoCliente && d.motivo
+      ? linkWhatsapp(
+          whatsCliente,
+          mensagemDeDevolucao({
+            cliente: projeto.cliente.nome,
+            empresa: nomeDaEmpresa,
+            documento: ROTULO_DOCUMENTO[d.tipo] ?? "documento",
+            motivo: d.motivo,
+            link: linkDoCliente,
+          }),
+        )
+      : null;
+  const decidido = visiveis.find((d) => d.id === resposta.devolvido || d.id === resposta.aceito);
   // Quais tipos já foram cobrados deste dossiê: a 2ª mensagem diz "passando para lembrar".
   const cobrados = new Set(
     (
@@ -217,13 +263,26 @@ export default async function Dossie({
           {ROTULO_DOCUMENTO[e.tipo] ?? e.tipo}
           {comEtapa && <span className="fraco"> · {e.etapa.nome}</span>}
         </h3>
-        <p className="fraco">{e.observacao}</p>
+        <p className="fraco">{e.observacao?.replaceAll("`", "")}</p>
+        {chegou.has(e.tipo) && (
+          <p className="cartao-documento-auto">
+            <Hourglass size={13} aria-hidden />
+            <span>
+              O cliente já mandou. <a href="#na-pasta">Confira na pasta</a> e aceite, ou devolva com o motivo.
+            </span>
+          </p>
+        )}
+        {cobranca?.devolvidos[e.tipo] && (
+          <p className="cartao-documento-voltou">
+            <Undo2 size={13} aria-hidden /> <span>O que chegou foi devolvido: {cobranca.devolvidos[e.tipo]}</span>
+          </p>
+        )}
         {auto && (
           <p className="cartao-documento-auto">
             <Sparkles size={13} aria-hidden /> {auto}
           </p>
         )}
-        {e.tipo === "contrato" && (
+        {e.tipo === "contrato" && !chegou.has(e.tipo) && (
           <p className="cartao-documento-auto">
             <Sparkles size={13} aria-hidden /> O Selebi gera o contrato na etapa Contrato. Aqui entra a via assinada que o
             cliente devolver: marque “Já está assinado” e a esteira anda sozinha. Sem a marca, o arquivo fica como
@@ -231,6 +290,7 @@ export default async function Dossie({
           </p>
         )}
         {cobrar &&
+          !chegou.has(e.tipo) &&
           (whatsCliente ? (
             <BotaoCobrar
               projetoId={projeto.id}
@@ -240,9 +300,11 @@ export default async function Dossie({
                 whatsCliente,
                 mensagemDeCobranca({
                   cliente: projeto.cliente.nome,
-                  empresa: empresa?.nome ?? "nossa empresa",
+                  empresa: nomeDaEmpresa,
                   tipos: [e.tipo],
                   jaCobrado: cobrados.has(e.tipo),
+                  link: linkDoCliente,
+                  devolvidos: cobranca?.devolvidos,
                 }),
               )}
             />
@@ -300,9 +362,11 @@ export default async function Dossie({
                   cobranca.whatsapp,
                   mensagemDeCobranca({
                     cliente: projeto.cliente.nome,
-                    empresa: empresa?.nome ?? "nossa empresa",
+                    empresa: nomeDaEmpresa,
                     tipos: cobranca.tipos,
                     jaCobrado: cobranca.vezes > 0,
+                    link: linkDoCliente,
+                    devolvidos: cobranca.devolvidos,
                   }),
                 )}
               />
@@ -317,6 +381,47 @@ export default async function Dossie({
       {indiceEtapa >= 0 && (
         <div className="faixa-caminho">
           <Caminho etapas={etapas} atual={indiceEtapa} compacto />
+        </div>
+      )}
+
+      {resposta.erro && (
+        <p className="aviso erro" role="alert">
+          {resposta.erro}
+        </p>
+      )}
+      {decidido && (
+        <div className="aviso ok aviso-com-acao" role="status">
+          <span>
+            {decidido.status === "devolvido" ? (
+              <>
+                <strong>{ROTULO_DOCUMENTO[decidido.tipo] ?? "Documento"} devolvido.</strong> Avise o cliente para ele mandar
+                outro.
+              </>
+            ) : (
+              <strong>{ROTULO_DOCUMENTO[decidido.tipo] ?? "Documento"} aceito.</strong>
+            )}
+            {resposta.etapa ? ` O projeto ${decidido.status === "devolvido" ? "voltou" : "foi"} para “${projeto.etapa.nome}”.` : ""}
+          </span>
+          {decidido.status === "devolvido" && avisoDeDevolucao(decidido) && (
+            <BotaoCobrar
+              projetoId={projeto.id}
+              tipo={decidido.tipo}
+              rotulo="Avisar no WhatsApp"
+              link={avisoDeDevolucao(decidido)!}
+            />
+          )}
+        </div>
+      )}
+
+      {confere && chegou.size > 0 && (
+        <div className="aviso aviso-com-acao" role="status">
+          <span>
+            <strong>O cliente mandou: {[...chegou].map((t) => ROTULO_DOCUMENTO[t] ?? t).join(", ")}.</strong> Baixe, confira
+            a assinatura e aceite. O projeto espera por isso.
+          </span>
+          <a href="#na-pasta" className="botao secundario">
+            <FolderOpen size={15} aria-hidden /> Conferir
+          </a>
         </div>
       )}
 
@@ -430,7 +535,7 @@ export default async function Dossie({
           )}
         </Cartao>
 
-        <Cartao titulo="Na pasta" icone={<FolderOpen size={16} />} contador={visiveis.length}>
+        <Cartao id="na-pasta" titulo="Na pasta" icone={<FolderOpen size={16} />} contador={visiveis.length}>
           {ocultos > 0 && (
             <p className="nota">
               Outros {ocultos} documentos deste dossiê são de outras etapas e não aparecem para o seu perfil. Documento de
@@ -441,26 +546,32 @@ export default async function Dossie({
             <Vazio icone={<FolderOpen size={20} />} titulo="Nenhum documento ainda" />
           ) : (
             <div className="tabela-wrap tabela-no-cartao">
-              <table className="tabela">
+              <table className="tabela tabela-pasta">
                 <thead>
                   <tr>
-                    <th>Tipo</th>
-                    <th>Arquivo</th>
-                    <th>Situação</th>
-                    <th>Versão</th>
-                    <th>De</th>
-                    <th>Quem enviou</th>
-                    <th></th>
+                    <th scope="col">Documento</th>
+                    <th scope="col">Situação</th>
+                    <th scope="col">Quem mandou</th>
+                    <th scope="col" className="col-acao">
+                      <span className="sr-only">Ação</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
                   {visiveis.map((d) => (
                     <tr key={d.id}>
-                      <td className="forte">{ROTULO_DOCUMENTO[d.tipo] ?? d.tipo}</td>
-                      {/* `title` porque o nome é cortado: os do Drive passam de 80
-                          caracteres e sem isto a informação some de vez. */}
-                      <td className="fraco nome-arquivo" title={d.nomeArquivo}>
-                        {d.nomeArquivo}
+                      <td>
+                        <span className="celula-dupla">
+                          <strong>
+                            {ROTULO_DOCUMENTO[d.tipo] ?? d.tipo}
+                            {d.versao > 1 && <span className="versao-do-arquivo">{d.versao}ª versão</span>}
+                          </strong>
+                          {/* `title` porque o nome é cortado: os do Drive passam de 80
+                              caracteres e sem isto a informação some de vez. */}
+                          <small className="nome-arquivo" title={d.nomeArquivo}>
+                            {d.nomeArquivo}
+                          </small>
+                        </span>
                       </td>
                       <td>
                         {STATUS_ROTULO[d.status] ? (
@@ -470,24 +581,74 @@ export default async function Dossie({
                         ) : (
                           <span className="fraco">—</span>
                         )}
+                        {d.status === "devolvido" && d.motivo && <small className="motivo-devolvido">{d.motivo}</small>}
                       </td>
-                      <td className="fraco">{d.versao > 1 ? `v${d.versao}` : "—"}</td>
-                      <td className="fraco">{d.daVenda ? "desta venda" : "da pessoa"}</td>
-                      <td className="fraco">{d.enviadoPor ?? "importado do Drive"}</td>
                       <td>
-                        {semDrive ? (
-                          d.linkDrive ? (
+                        <span className="celula-dupla">
+                          <span>{d.enviadoPor ?? "importado do Drive"}</span>
+                          <small>{d.daVenda ? "desta venda" : "da pessoa, vale em todas as vendas"}</small>
+                        </span>
+                      </td>
+                      <td className="col-acao">
+                        <span className="acoes-do-arquivo">
+                          {!semDrive ? (
+                            <a href={`/documentos/arquivo/${d.id}`} className="link-acao">
+                              <Download size={13} aria-hidden /> baixar
+                            </a>
+                          ) : d.linkDrive ? (
                             <a href={d.linkDrive} target="_blank" rel="noreferrer" className="link-acao">
                               <ExternalLink size={13} aria-hidden /> abrir no Google
                             </a>
-                          ) : (
-                            "—"
-                          )
-                        ) : (
-                          <a href={`/documentos/arquivo/${d.id}`} className="link-acao">
-                            <Download size={13} aria-hidden /> baixar
-                          </a>
-                        )}
+                          ) : null}
+                          {confere && podeAceitar(d) && (
+                            <form action={aceitar.bind(null, projeto.id, d.id)}>
+                              <button
+                                type="submit"
+                                className="link-acao"
+                                title={d.status === "conferir" ? "Está certo: passa a contar, e a esteira anda" : "Foi engano, ou serve assim mesmo: volta a contar"}
+                              >
+                                <CheckCircle2 size={13} aria-hidden /> aceitar
+                              </button>
+                            </form>
+                          )}
+                          {confere && podeDevolver(d) && (
+                            <BotaoDialogo
+                              key={`${d.id}|${resposta.erro ?? ""}`}
+                              rotulo="devolver"
+                              icone={<Undo2 size={13} aria-hidden />}
+                              classe="link-acao"
+                              titulo={`Devolver: ${ROTULO_DOCUMENTO[d.tipo] ?? "documento"}`}
+                              descricao={`${projeto.cliente.nome} recebe o motivo e manda outro pelo link. Este arquivo continua na pasta, mas deixa de contar.`}
+                            >
+                              <form action={devolver.bind(null, projeto.id, d.id)} className="form-agendar form-agendar-coluna">
+                                <label className="entrada">
+                                  <span className="entrada-rotulo">Por que não serviu</span>
+                                  <select name="motivo" defaultValue={MOTIVOS_DE_DEVOLUCAO[0]}>
+                                    {MOTIVOS_DE_DEVOLUCAO.map((m) => (
+                                      <option key={m} value={m}>
+                                        {m}
+                                      </option>
+                                    ))}
+                                    <option value="">Outro motivo (escreva abaixo)</option>
+                                  </select>
+                                </label>
+                                <label className="entrada">
+                                  <span className="entrada-rotulo">Quer explicar melhor? (opcional)</span>
+                                  <textarea
+                                    name="detalhe"
+                                    rows={2}
+                                    maxLength={250}
+                                    placeholder="Ex.: o número da UC não dá para ler."
+                                  />
+                                  <small className="entrada-ajuda">O cliente lê este texto. Escreva como falaria com ele.</small>
+                                </label>
+                                <button type="submit" className="botao">
+                                  <Undo2 size={15} aria-hidden /> Devolver ao cliente
+                                </button>
+                              </form>
+                            </BotaoDialogo>
+                          )}
+                        </span>
                       </td>
                     </tr>
                   ))}

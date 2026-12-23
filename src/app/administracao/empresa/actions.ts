@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import { exigirUsuario } from "@/auth/sessao";
 import { db, schema } from "@/db";
 import { tipoDoDocumento } from "@/documentos/conteudo";
+import { imagemParaPdf } from "@/documentos/imagem-no-pdf";
 
 /** 1 MB: o logo vai dentro de cada contrato, e PNG de logo fica bem abaixo disso. */
 const LOGO_MAXIMO = 1024 * 1024;
@@ -45,7 +46,10 @@ export async function salvarEmpresa(dados: FormData): Promise<void> {
     // O conteúdo diz o que o arquivo é, não o nome: só PNG e JPEG, que o PDF lê.
     const real = tipoDoDocumento(conteudo, arquivo.name);
     if (!real || !["image/png", "image/jpeg"].includes(real.mime)) redirect("/administracao/empresa?erro=logo-tipo");
-    mudar.logo = `data:${real.mime};base64,${Buffer.from(conteudo).toString("base64")}`;
+    // Um logo que não abre deixaria todo contrato e toda proposta sem terminar de montar.
+    const imagem = await imagemParaPdf(conteudo, real.mime);
+    if (!imagem) redirect("/administracao/empresa?erro=logo-abre");
+    mudar.logo = `data:${real.mime};base64,${imagem.dados.toString("base64")}`;
   }
   if (dados.get("tirarLogo") === "sim") mudar.logo = null;
 

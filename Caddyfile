@@ -18,9 +18,14 @@
 	# (`/os/…`), o envio de foto e vídeo do app e a administração (datasheet e
 	# Inmetro do catálogo até 25 MB, foto da capa da proposta, logo). A tela da
 	# proposta recebe a foto ou o PDF da conta de luz (até 15 MB). O estoque
-	# recebe a nota fiscal e o pedido do fornecedor (até 20 MB cada). A lista da
-	# Energisa é texto, mas pode ter milhares de linhas. Todo o resto é
-	# formulário, e formulário não passa de alguns kilobytes.
+	# recebe a nota fiscal e o pedido do fornecedor (até 20 MB cada). O cliente
+	# manda os documentos dele pelo acompanhamento (`/r/a/…`, até 40 MB por envio;
+	# a rota confere o link antes de ler o corpo). A lista da Energisa é texto, mas
+	# pode ter milhares de linhas. Todo o resto é formulário, e formulário não passa
+	# de alguns kilobytes.
+	#
+	# Subiu o teto daqui? Suba junto o `middlewareClientMaxBodySize` do
+	# `next.config.ts`: o que passa dele é cortado em silêncio.
 	#
 	# Tela nova com envio de arquivo precisa entrar aqui, senão o envio volta 413
 	# — e o navegador mostra só "Application error", sem dizer que foi o tamanho
@@ -30,7 +35,8 @@
 	@listaDaEnergisa path /energisa/* /api/energisa/*
 	@contaDeLuz path /projeto/*/proposta
 	@estoque path /estoque/*
-	@formularios not path /documentos/* /os/* /api/app/v1/ordens/* /administracao/* /energisa/* /api/energisa/* /projeto/*/proposta /estoque/*
+	@envioDoCliente path /r/a/*
+	@formularios not path /documentos/* /os/* /api/app/v1/ordens/* /administracao/* /energisa/* /api/energisa/* /projeto/*/proposta /estoque/* /r/a/*
 	request_body @envioDeArquivo {
 		max_size 70MB
 	}
@@ -44,6 +50,9 @@
 		max_size 20MB
 	}
 	request_body @estoque {
+		max_size 45MB
+	}
+	request_body @envioDoCliente {
 		max_size 45MB
 	}
 	request_body @formularios {
@@ -103,10 +112,22 @@
 	@foraDoFavorito not path /energisa/importar /energisa/importar/*
 	header @foraDoFavorito Cross-Origin-Opener-Policy "same-origin"
 
+	# O endereço de um link público (contrato, proposta, relatório, acompanhamento)
+	# é a própria chave dele: quem lesse o log abriria o contrato do cliente. No
+	# log fica só o tipo da página (`/r/a/…/documentos`), e os cabeçalhos que
+	# repetem o endereço ficam de fora.
 	log {
 		output file /data/acesso.log {
 			roll_size 10MiB
 			roll_keep 5
+		}
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp `^/(r/(?:[a-z]/)?|acompanhar/)[^/?]+` `/${1}…`
+				request>headers>Referer delete
+				resp_headers>Location delete
+			}
 		}
 	}
 }

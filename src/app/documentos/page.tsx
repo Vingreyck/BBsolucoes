@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import { exigirAcessoDocumentos } from "@/auth/permissao";
 import { db, schema } from "@/db";
-import { ehDoCliente, naoConta } from "@/documentos/cobranca";
+import { ehDoCliente, esperandoConferir, naoConta } from "@/documentos/cobranca";
 
 import { Cabecalho, Cartao, Vazio } from "../_ui";
 import { endereco, paginar, Paginacao } from "../_ui/paginacao";
@@ -109,8 +109,11 @@ export default async function Documentos({
     columns: { clienteId: true, tipo: true, status: true, projetoId: true },
   });
   const tiposDaPessoa = new Map<string, Set<string>>();
+  const daPessoaAConferir = new Map<string, { tipo: string; status: string }[]>();
   for (const d of doCliente) {
-    if (d.projetoId || naoConta(d.status)) continue;
+    if (d.projetoId) continue;
+    if (d.status === "conferir") daPessoaAConferir.set(d.clienteId, [...(daPessoaAConferir.get(d.clienteId) ?? []), d]);
+    if (naoConta(d.status)) continue;
     const s = tiposDaPessoa.get(d.clienteId) ?? new Set<string>();
     s.add(d.tipo);
     tiposDaPessoa.set(d.clienteId, s);
@@ -130,6 +133,9 @@ export default async function Documentos({
       (e) => e.obrigatorio && e.etapa.ordem <= ordemAtual,
     );
     const falta = exigidosAgora.filter((e) => !presentes.has(e.tipo));
+
+    // O cliente mandou pelo link e ninguém abriu ainda: falta a equipe, não ele.
+    const chegaram = [...esperandoConferir([...p.documentos, ...(daPessoaAConferir.get(p.clienteId) ?? [])])].filter((t) => acesso.pode(t));
 
     /**
      * Documento que existe, precisa de assinatura e não temos a versão
@@ -158,6 +164,7 @@ export default async function Documentos({
     return {
       projeto: p,
       falta,
+      chegaram: new Set<string>(chegaram),
       semAssinatura,
       soTrabalho,
       exigidos: exigidosAgora.length,
@@ -178,6 +185,7 @@ export default async function Documentos({
     }
     if (etapaFiltro && l.projeto.etapa.slug !== etapaFiltro) return false;
     if (filtro === "pendentes") return l.falta.length > 0;
+    if (filtro === "conferir") return l.chegaram.size > 0;
     if (filtro === "assinatura") return l.semAssinatura.length > 0;
     if (filtro === "trabalho") return l.soTrabalho.length > 0;
     if (filtro === "emdia") return l.falta.length === 0;
@@ -186,6 +194,7 @@ export default async function Documentos({
 
   const pendentes = ativos.filter((l) => l.falta.length > 0).length;
   const emDia = ativos.filter((l) => l.falta.length === 0).length;
+  const aConferir = ativos.filter((l) => l.chegaram.size > 0).length;
   const esperandoAssinatura = ativos.filter((l) => l.semAssinatura.length > 0).length;
   const apenasTrabalho = ativos.filter((l) => l.soTrabalho.length > 0).length;
   const concluidos = linhas.length - ativos.length;
@@ -204,7 +213,8 @@ export default async function Documentos({
    */
   const gargalos = new Map<string, number>();
   for (const l of ativos) {
-    for (const e of l.falta) gargalos.set(e.tipo, (gargalos.get(e.tipo) ?? 0) + 1);
+    // O que o cliente já mandou não se cobra: basta conferir.
+    for (const e of l.falta) if (!l.chegaram.has(e.tipo)) gargalos.set(e.tipo, (gargalos.get(e.tipo) ?? 0) + 1);
   }
   const maioresGargalos = [...gargalos].sort((a, b) => b[1] - a[1]).slice(0, 5);
 
@@ -308,6 +318,11 @@ export default async function Documentos({
               <Filtro atual={filtro} valor="pendentes" atuais={atuais} n={pendentes} perigo>
                 Esperando documento
               </Filtro>
+              {(aConferir > 0 || filtro === "conferir") && (
+                <Filtro atual={filtro} valor="conferir" atuais={atuais} n={aConferir} perigo>
+                  A conferir
+                </Filtro>
+              )}
               {esperandoAssinatura > 0 && (
                 <Filtro atual={filtro} valor="assinatura" atuais={atuais} n={esperandoAssinatura} perigo>
                   Falta assinar
@@ -353,7 +368,7 @@ export default async function Documentos({
                     </tr>
                   </thead>
                   <tbody>
-                    {pagina.itens.map(({ projeto, falta, semAssinatura, soTrabalho, exigidos, pasta }) => (
+                    {pagina.itens.map(({ projeto, falta, chegaram, semAssinatura, soTrabalho, exigidos, pasta }) => (
                       <tr key={projeto.id}>
                         <td>
                           <a className="celula-dupla" href={`/documentos/${projeto.id}`}>
@@ -372,7 +387,8 @@ export default async function Documentos({
                         <td>
                           <Pendencias
                             itens={[
-                              ...falta.map((e) => ({ rotulo: ROTULO[e.tipo] ?? e.tipo })),
+                              ...[...chegaram].map((t) => ({ rotulo: `${ROTULO[t] ?? t} (a conferir)`, peso: "meio" as const })),
+                              ...falta.filter((e) => !chegaram.has(e.tipo)).map((e) => ({ rotulo: ROTULO[e.tipo] ?? e.tipo })),
                               ...semAssinatura.map((e) => ({ rotulo: `${ROTULO[e.tipo] ?? e.tipo} (falta assinar)`, peso: "meio" as const })),
                               ...soTrabalho.map((e) => ({ rotulo: `${ROTULO[e.tipo] ?? e.tipo} (só o de trabalho)`, peso: "meio" as const })),
                             ]}
@@ -424,6 +440,10 @@ export default async function Documentos({
               <code>.xlsm</code> do memorial são o meio do caminho — nove clientes tinham como único memorial a planilha e
               passavam por completos. Documento pessoal fica com a pessoa, não com a venda: quem já mandou a CNH não
               precisa mandar de novo no segundo projeto.
+            </p>
+            <p>
+              <strong>“A conferir” é o que o cliente mandou pelo link dele.</strong> Contrato, procuração e declaração só valem
+              depois que alguém da equipe abre, confere a assinatura e aceita. Enquanto isso, ninguém cobra o cliente de novo.
             </p>
           </div>
         </details>

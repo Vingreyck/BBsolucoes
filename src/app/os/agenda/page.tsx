@@ -8,6 +8,7 @@ import { numeroOs, PRIORIDADE_ROTULO, STATUS_ROTULO, TIPO_ROTULO } from "@/os/ti
 
 import { Cabecalho, Vazio } from "../../_ui";
 import { AgendaArrastavel } from "./arrastar";
+import { AvisarClientes } from "./avisar-clientes";
 
 export const dynamic = "force-dynamic";
 
@@ -115,6 +116,8 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<{
           </>
         }
       />
+
+      {ator.gestao && !semana && <AvisarClientes ator={ator} agora={hoje} />}
 
       <Moldura arrastavel={ator.gestao}>
         <aside className="fila-agendar">

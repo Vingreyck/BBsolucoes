@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
-import { faltaNoDossie, tiposEntregues } from "@/documentos/cobranca";
+import { esperandoConferir, faltaNoDossie, tiposEntregues } from "@/documentos/cobranca";
 
 import { moverNaEsteira } from "./esteira";
 
@@ -13,7 +13,9 @@ import { moverNaEsteira } from "./esteira";
  *   pessoa. A foto do padrão e a conta de luz chegam sozinhas pela OS de
  *   vistoria; o documento do titular vem do cliente pelo WhatsApp.
  * - **Contrato e procuração**: anda quando o contrato volta assinado. É o que o
- *   dono pediu: "a partir do momento que o cliente reenviar o contrato".
+ *   dono pediu: "a partir do momento que o cliente reenviar o contrato". O que
+ *   ele manda pelo link espera alguém do escritório abrir e aceitar: sem isso,
+ *   uma foto qualquer valeria como contrato assinado.
  */
 
 /** As etapas que andam sozinhas quando a papelada fica completa. */
@@ -41,6 +43,8 @@ export interface SituacaoDocumentos {
   pronto: boolean;
   /** Os tipos obrigatórios que ainda faltam (na Documentação), ou `["contrato"]` (no Contrato). */
   falta: string[];
+  /** O papel assinado que o cliente mandou pelo link e espera alguém abrir e aceitar. */
+  conferir: string[];
 }
 
 /**
@@ -100,17 +104,22 @@ export async function situacaoDosDocumentos(
   for (const p of alvo) {
     const deles = docs.filter((d) => d.projetoId === p.id || (!d.projetoId && d.clienteId === p.clienteId));
     const entregues = tiposEntregues(deles, assinatura);
+    const chegou = esperandoConferir(deles);
     if (comEnergisa.has(p.id) || p.protocoloConcessionaria) entregues.add("protocolo");
 
     if (p.etapa.slug === "contrato") {
       const tem = entregues.has("contrato");
-      resultado.set(p.id, { pronto: tem, falta: tem ? [] : ["contrato"] });
+      resultado.set(p.id, { pronto: tem, falta: tem ? [] : ["contrato"], conferir: [...chegou] });
       continue;
     }
     const falta = faltaNoDossie(p.etapa.ordem, exigencias, entregues).map((e) => e.tipo);
     // Sem nenhuma exigência cadastrada não há o que conferir: não anda às cegas.
     const devidas = exigencias.filter((e) => e.obrigatorio && e.etapa.ordem <= p.etapa.ordem);
-    resultado.set(p.id, { pronto: devidas.length > 0 && falta.length === 0, falta });
+    resultado.set(p.id, {
+      pronto: devidas.length > 0 && falta.length === 0,
+      falta,
+      conferir: [...chegou],
+    });
   }
   return resultado;
 }

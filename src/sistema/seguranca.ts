@@ -21,13 +21,7 @@ export type EventoSeguranca =
   | "login_falhou"
   | "login_bloqueado"
   | "cadastro_bloqueado"
-  | "senha_regravada"
-  | "mfa_pedido"
-  | "mfa_ok"
-  | "mfa_cadastrado"
-  | "mfa_falhou"
-  | "mfa_bloqueado"
-  | "mfa_redefinido";
+  | "senha_regravada";
 
 /** "vinicius@gmail.com" → "v***@gmail.com"; CPF → "CPF final 42". Nunca o valor inteiro. */
 export function mascarar(identificador: string): string {
@@ -38,6 +32,16 @@ export function mascarar(identificador: string): string {
   }
   const digitos = limpo.replace(/\D/g, "");
   return digitos.length >= 2 ? `CPF final ${digitos.slice(-2)}` : "(sem identificação)";
+}
+
+/**
+ * O endereço sem a chave dos links públicos (contrato, proposta, relatório,
+ * acompanhamento): quem lê o log não pode abrir a página do cliente por ele.
+ * `/r/a/AbC…/documentos` vira `/r/a/…/documentos`. O Caddyfile faz o mesmo no
+ * log dele; link público novo entra nos dois.
+ */
+export function semChaveDoLink(endereco: string): string {
+  return endereco.replace(/(^|:\/\/[^/\s]+)\/(r\/(?:[a-z]\/)?|acompanhar\/)[^/?#\s]+/, "$1/$2…");
 }
 
 /** Só o que cabe numa linha de log: sem quebra de linha, para ninguém forjar uma linha falsa. */
@@ -59,19 +63,17 @@ export function registrarSeguranca(
     quando: new Date().toISOString(),
   };
   // Entrar é rotina; errar e ser bloqueado é o que alguém vai procurar depois.
-  if (["login_ok", "senha_regravada", "mfa_pedido", "mfa_ok", "mfa_cadastrado", "mfa_redefinido"].includes(evento)) console.log(JSON.stringify(linha));
+  if (["login_ok", "senha_regravada"].includes(evento)) console.log(JSON.stringify(linha));
   else console.warn(JSON.stringify(linha));
 
   // Bloqueio avisa o Sentry — uma vez a cada 15 minutos por IP, e não a cada tentativa barrada.
-  if (evento === "login_bloqueado" || evento === "cadastro_bloqueado" || evento === "mfa_bloqueado") {
+  if (evento === "login_bloqueado" || evento === "cadastro_bloqueado") {
     if (consumir(`aviso-seguranca:${evento}:${dados.ip}`, 1, 15 * MINUTO).ok) {
       void enviarParaSentry({
         mensagem:
           evento === "login_bloqueado"
             ? `Muitas tentativas de login seguidas (${dados.origem}) — ${linha.quem ?? "várias contas"}`
-            : evento === "mfa_bloqueado"
-              ? `Muitos códigos do 2FA errados (${dados.origem}) — a senha dessa conta pode estar vazada`
-              : `Muitos pedidos de cadastro seguidos (${dados.origem})`,
+            : `Muitos pedidos de cadastro seguidos (${dados.origem})`,
         tipo: "Seguranca",
         plataforma: "node",
         nivel: "warning",

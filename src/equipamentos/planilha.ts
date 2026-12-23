@@ -30,13 +30,14 @@ function normal(t: string): string {
   return t.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
 }
 
-/** "R$ 1.234,56" → 1234.56; "1234.56" → 1234.56. */
+/** "R$ 1.234,56" → 1234.56; "1234.56" → 1234.56; "1.234" → 1234. */
 export function lerPreco(v: unknown): number | null {
   if (typeof v === "number") return Number.isFinite(v) && v > 0 ? v : null;
   if (typeof v !== "string") return null;
   let t = v.replace(/R\$|\s/g, "");
   if (!t) return null;
   if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) t = t.replace(/\./g, "");
   const n = Number(t);
   return Number.isFinite(n) && n > 0 ? n : null;
 }

@@ -12,6 +12,7 @@ import { exigirGestaoWeb } from "@/os/acesso";
 import { criarOs } from "@/os/fluxo";
 import { formatarRelogio, relogioDoCampo } from "@/os/relogio";
 import { numeroOs } from "@/os/tipos";
+import { marcarPortalEnviado } from "@/portal/portal";
 import { faltaParaContrato, lerPagamentoCombinado, montarContrato } from "@/projeto/contrato";
 import { entradaDe, representantesDaEmpresa } from "@/projeto/contrato-dados";
 import { moverNaEsteira } from "@/projeto/esteira";
@@ -332,9 +333,12 @@ export async function trocarLinkDaProposta(propostaId: string): Promise<void> {
 /** Anota que o contrato foi mandado ao cliente (o botão abre o WhatsApp e chama isto). */
 export async function marcarContratoEnviado(contratoId: string): Promise<void> {
   const ator = await exigirGestaoWeb();
-  await db
+  const [contrato] = await db
     .update(schema.contrato)
     .set({ enviadoEm: new Date() })
-    .where(and(eq(schema.contrato.id, contratoId), eq(schema.contrato.empresaId, ator.empresaId)));
+    .where(and(eq(schema.contrato.id, contratoId), eq(schema.contrato.empresaId, ator.empresaId)))
+    .returning({ projetoId: schema.contrato.projetoId });
+  // A mensagem do contrato leva também o link de acompanhamento, por onde o assinado volta.
+  if (contrato) await marcarPortalEnviado(ator.empresaId, contrato.projetoId);
   revalidatePath("/esteira");
 }

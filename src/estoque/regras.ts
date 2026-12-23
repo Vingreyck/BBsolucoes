@@ -22,9 +22,28 @@ export function numeroBr(bruto: string | number | null | undefined): number | nu
   let s = String(bruto).trim().replace(/\s/g, "");
   if (!s) return null;
   if (s.includes(",")) s = s.replace(/\./g, "").replace(",", ".");
-  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
+  // "1.234" é mil duzentos e trinta e quatro; "0.500" só pode ser meio.
+  else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, "");
   const n = Number(s);
   return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * O número escrito como se escreve aqui: 3.875 vira "3,875". Serve para mandar
+ * um número por texto (campo escondido, célula de planilha) sem que ele volte
+ * mil vezes maior: em "3.875" o ponto seria de milhar.
+ */
+export function numeroEmTexto(n: number | null | undefined): string {
+  return n === null || n === undefined || !Number.isFinite(n) ? "" : String(n).replace(".", ",");
+}
+
+/** O maior valor unitário aceito: acima disto é erro de digitação. */
+const VALOR_MAXIMO = 10_000_000;
+
+/** "R$ 1.234,56" → 1234.56, em centavos fechados. Nulo quando não é um valor em reais. */
+export function valorEmReais(bruto: string): number | null {
+  const n = numeroBr(bruto.replace(/R\$|\s/gi, ""));
+  return n === null || n < 0 || n > VALOR_MAXIMO ? null : Math.round(n * 100) / 100;
 }
 
 /** Três casas, que é o que a coluna guarda — e tira o -0. */

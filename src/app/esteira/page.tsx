@@ -7,6 +7,7 @@ import {
   Clock,
   FileCheck2,
   FileClock,
+  FileSearch,
   FolderOpen,
   Plus,
   Send,
@@ -28,12 +29,13 @@ import { quemUsaOApp } from "@/os/consultas";
 import { formatarRelogio } from "@/os/relogio";
 import { encerrada, numeroOs, STATUS_ROTULO, TIPO_ROTULO } from "@/os/tipos";
 import { dadosTecnicosDosProjetos } from "@/projeto/aproveitar-vistoria";
-import { situacaoDosDocumentos } from "@/projeto/automatico";
+import { situacaoDosDocumentos, type SituacaoDocumentos } from "@/projeto/automatico";
 import { faltaParaOProjeto } from "@/projeto/da-vistoria";
 import { diasCorridos, fraseDoTempo, rotuloDoTempo } from "@/projeto/tempo";
 import { sugestaoDeEquipamentos } from "@/projeto/kit";
 import { entradaDe, representantesDaEmpresa, ultimosContratos } from "@/projeto/contrato-dados";
 import { ligacaoDoProjeto } from "@/proposta/calculo";
+import { enderecoDoPortal, garantirPortais } from "@/portal/portal";
 import { montarEntrada, contextoDaProposta, responsavelPadrao, ultimasPropostas, type PropostaDoProjeto } from "@/proposta/proposta-dados";
 
 import { Ajuda, Cabecalho } from "../_ui";
@@ -42,6 +44,7 @@ import { EscolherPessoa } from "../_ui/escolher-pessoa";
 import { moverProjeto } from "../actions";
 import { iniciais, kWp, semAcento } from "../formatar";
 import { origemDoSite } from "../origem";
+import { anotarLinkDoCliente } from "../projeto/actions";
 import { aprovarProposta, gerarOsInstalacao, reprovarProposta } from "./actions";
 import { AcoesDoContrato } from "./contrato";
 import { AcoesDaProposta } from "./proposta";
@@ -69,6 +72,26 @@ function diasDesde(data: Date): number {
 const TOM_ENERGISA: Record<string, string> = { ok: "sev-info", ruim: "sev-critico", espera: "sev-atencao", neutro: "" };
 
 const SITUACAO_ROTULO: Record<string, string> = { pausado: "pausado", cancelado: "cancelado" };
+
+/** O que falta de verdade: sem o que o cliente já mandou e só espera alguém conferir. */
+function faltaDoCliente(s: SituacaoDocumentos | undefined): string[] {
+  return s ? s.falta.filter((t) => !s.conferir.includes(t)) : [];
+}
+
+/** O papel assinado que chegou pelo link do cliente: a venda só anda depois que alguém abre e aceita. */
+function ConferirOQueChegou({ projetoId, situacao, pode }: { projetoId: string; situacao: SituacaoDocumentos | undefined; pode: boolean }) {
+  if (!situacao?.conferir.length) return null;
+  return (
+    <>
+      <p className="cartao-projeto-falta">Chegou pelo link: {situacao.conferir.map((t) => ROTULO_DOCUMENTO[t] ?? t).join(", ")}</p>
+      {pode && (
+        <a className="botao botao-cartao" href={`/documentos/${projetoId}#na-pasta`}>
+          <FileSearch size={14} aria-hidden /> Conferir e aceitar
+        </a>
+      )}
+    </>
+  );
+}
 
 export default async function Esteira({
   searchParams,
@@ -159,7 +182,7 @@ export default async function Esteira({
   const noLead = gestao
     ? projetos.filter((p) => p.situacao === "em_andamento" && etapaPorId.get(p.etapaId)?.slug === "lead").map((p) => p.id)
     : [];
-  const [papelada, contratos, empresaDados, representantes, meusTipos, origemSite, catalogo] = await Promise.all([
+  const [papelada, contratos, empresaDados, representantes, meusTipos, origemSite, portais, catalogo] = await Promise.all([
     situacaoDosDocumentos(usuario.empresaId, naPapelada),
     ultimosContratos(usuario.empresaId, noContrato),
     naPapelada.length
@@ -170,7 +193,9 @@ export default async function Esteira({
       : null,
     noContrato.length && gestao ? representantesDaEmpresa(usuario.empresaId) : [],
     tiposDoPapel(usuario.empresaId, usuario.papel),
-    noContrato.length || noLead.length ? origemDoSite() : "",
+    naPapelada.length || noLead.length ? origemDoSite() : "",
+    // O link do cliente, que vai junto quando se pede documento ou se manda o contrato.
+    gestao ? garantirPortais(usuario.empresaId, naPapelada.map((p) => p.id), usuario.id) : null,
     // O catálogo é pequeno: uma ida só serve a todos os cartões, para sugerir o
     // texto de equipamentos do contrato (kit + telhado da vistoria).
     noContrato.length
@@ -181,6 +206,10 @@ export default async function Esteira({
     ? await Promise.all([ultimasPropostas(usuario.empresaId, noLead), contextoDaProposta(usuario.empresaId, { nome: usuario.nome })])
     : [new Map<string, PropostaDoProjeto>(), null];
   const podeDocs = meusTipos.size > 0;
+  const acompanharDe = (projetoId: string) => {
+    const portal = portais?.get(projetoId);
+    return portal ? enderecoDoPortal(origemSite, portal.token) : null;
+  };
   // Quem cuida do protocolo (o engenheiro) é quem envia o projeto à Energisa.
   const podeEnviarEnergisa = meusTipos.has("protocolo");
 
@@ -426,15 +455,15 @@ export default async function Esteira({
 
                     {e.slug === "documentacao" && (
                       <div className="cartao-projeto-extra">
-                        {(papelada.get(p.id)?.falta.length ?? 0) > 0 && (
+                        {faltaDoCliente(papelada.get(p.id)).length > 0 && (
                           <p className="cartao-projeto-falta">
                             Falta:{" "}
-                            {papelada
-                              .get(p.id)!
-                              .falta.map((t) => ROTULO_DOCUMENTO[t] ?? t)
+                            {faltaDoCliente(papelada.get(p.id))
+                              .map((t) => ROTULO_DOCUMENTO[t] ?? t)
                               .join(", ")}
                           </p>
                         )}
+                        <ConferirOQueChegou projetoId={p.id} situacao={papelada.get(p.id)} pode={podeDocs} />
                         {podeDocs && (
                           <a className="botao botao-cartao" href={`/documentos/${p.id}`}>
                             <FolderOpen size={14} aria-hidden /> Abrir documentos
@@ -444,6 +473,8 @@ export default async function Esteira({
                           <PedirDadosDoCliente
                             cliente={p.cliente}
                             empresa={empresaDados.nome}
+                            acompanhar={acompanharDe(p.id)}
+                            anotar={anotarLinkDoCliente.bind(null, p.id)}
                             classe="botao botao-whatsapp botao-cartao"
                           />
                         )}
@@ -479,6 +510,7 @@ export default async function Esteira({
 
                     {e.slug === "contrato" && gestao && empresaDados && (
                       <div className="cartao-projeto-extra">
+                        <ConferirOQueChegou projetoId={p.id} situacao={papelada.get(p.id)} pode={podeDocs} />
                         <AcoesDoContrato
                           projetoId={p.id}
                           entrada={entradaDe(p.cliente, p, empresaDados, null)}
@@ -487,6 +519,7 @@ export default async function Esteira({
                           representantes={representantes}
                           whatsapp={numeroWhatsapp(p.cliente.telefone)}
                           origemSite={origemSite}
+                          acompanhar={acompanharDe(p.id)}
                           origem="esteira"
                           ehAdm={usuario.papel === "adm"}
                           chave={`c|${p.id}|${ok ?? ""}|${erro ?? ""}`}
@@ -548,7 +581,8 @@ export default async function Esteira({
                       const desde = assinou ?? enviado;
                       if (!desde) return null;
                       const dias = diasCorridos(desde);
-                      const rotulo = assinou ? "Assinado" : "Aguardando assinatura";
+                      const chegou = papelada.get(p.id)?.conferir.includes("contrato");
+                      const rotulo = assinou ? "Assinado" : chegou ? "Chegou, falta conferir" : "Aguardando assinatura";
                       const frase = fraseDoTempo(dias);
                       return (
                         <div

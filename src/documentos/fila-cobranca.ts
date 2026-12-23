@@ -2,7 +2,7 @@ import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 
-import { faltaNoDossie, numeroWhatsapp, pedidosAoCliente, tiposEntregues } from "./cobranca";
+import { esperandoConferir, faltaNoDossie, numeroWhatsapp, pedidosAoCliente, tiposEntregues } from "./cobranca";
 
 /**
  * Quem cobrar, e de quê: os dossiês em andamento em que falta documento que é
@@ -116,7 +116,8 @@ export async function filaDeCobranca(
     const naPasta = [...(docsDaPessoa.get(p.clienteId) ?? []), ...p.documentos];
     const entregues = tiposEntregues(naPasta, assinatura);
     const falta = faltaNoDossie(p.etapa.ordem, exigencias, entregues).map((e) => e.tipo);
-    const tipos = pedidosAoCliente(falta.filter(pode));
+    const chegou = esperandoConferir(naPasta);
+    const tipos = pedidosAoCliente(falta.filter((t) => pode(t) && !chegou.has(t)));
     if (!tipos.length) continue;
     const h = historico.get(p.id);
     // Em ordem de devolução: se o mesmo documento voltou duas vezes, vale o último motivo.

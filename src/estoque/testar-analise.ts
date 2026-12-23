@@ -18,6 +18,7 @@ import {
   periodoDe,
   preverFalta,
   usoTipico,
+  valorDosProdutos,
   type ConsumoDaOs,
   type ItemDoRelatorio,
   type MovimentoDoRelatorio,
@@ -77,6 +78,15 @@ export async function testarAnalise(confere: Confere): Promise<void> {
   igual([linhas[0].anterior, linhas[0].entrou, linhas[0].saiu, linhas[0].ajuste, linhas[0].final], [10, 100, 25, -2, 83], "antes + entrou − saiu (com o estorno) + ajuste = saldo");
   igual(linhas[1].final, 8, "item parado mantém o saldo");
   igual(linhas[1].valor, 4800, "valor pelo último custo");
+  igual([linhas[0].valor, valorDosProdutos(linhas).total], [456.5, 5256.5], "valor total: a soma da coluna (83 × 5,50 + 8 × 600)");
+  const quebrado = montarPosicao(
+    [item("a", "A", 0.35), item("b", "B", 0.35), item("c", "C"), item("d", "D")],
+    new Map([["a", 3], ["b", 1.333], ["c", 2]]),
+    [],
+    "2026-12-23",
+  );
+  igual(quebrado.map((l) => l.valor), [1.05, 0.47, null, null], "cada linha fecha em centavos; sem valor no cadastro fica vazio");
+  igual(valorDosProdutos(quebrado), { total: 1.52, semValor: 1 }, "o total é a soma do que está impresso, e conta só quem tem saldo sem valor");
   igual(filtrarPosicao(linhas, { item: null, q: "c6", soMexeu: false }).length, 1, "a busca acha pelo código");
   igual(filtrarPosicao(linhas, { item: null, q: "", soMexeu: true }).map((l) => l.item.id), ["cabo"], "só o que mexeu");
 

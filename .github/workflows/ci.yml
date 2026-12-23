@@ -44,4 +44,3 @@ jobs:
         env:
           # Valores de mentira: o build não fala com o banco, só precisa que existam.
           DATABASE_URL: postgres://ci:ci@localhost:5432/ci
-          APP_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=

@@ -39,6 +39,7 @@ export function AcoesDoContrato({
   representantes,
   whatsapp,
   origemSite,
+  acompanhar = null,
   origem,
   ehAdm,
   chave,
@@ -57,6 +58,8 @@ export function AcoesDoContrato({
   representantes: Representante[];
   whatsapp: string | null;
   origemSite: string;
+  /** O link do cliente: é por ele que o contrato assinado volta. */
+  acompanhar?: string | null;
   origem: "esteira" | "projeto";
   ehAdm: boolean;
   /** Muda depois de cada envio: a janelinha volta fechada. */
@@ -85,7 +88,7 @@ export function AcoesDoContrato({
           </p>
           {whatsapp ? (
             <BotaoWhatsapp
-              link={linkWhatsapp(whatsapp, mensagemDoContrato({ cliente: nome, empresa: entrada.empresa.nome, link: linkPdf! }))}
+              link={linkWhatsapp(whatsapp, mensagemDoContrato({ cliente: nome, empresa: entrada.empresa.nome, link: linkPdf!, acompanhar }))}
               rotulo={contrato.enviadoEm ? "Reenviar no WhatsApp" : "Enviar no WhatsApp"}
               classe={naCelula ? "botao botao-whatsapp botao-cartao" : "botao botao-whatsapp"}
               anotar={marcarContratoEnviado.bind(null, contrato.id)}
@@ -124,7 +127,11 @@ export function AcoesDoContrato({
               ))}
             </ul>
             <div className="barra-enviar">
-              <PedirDadosDoCliente cliente={{ ...entrada.cliente, telefone: whatsapp }} empresa={entrada.empresa.nome} />
+              <PedirDadosDoCliente
+                cliente={{ ...entrada.cliente, telefone: whatsapp }}
+                empresa={entrada.empresa.nome}
+                acompanhar={acompanhar}
+              />
               {falta.length > daEmpresa.length && (
                 <Link href={`/projeto/${projetoId}`} className="botao">
                   Completar no projeto

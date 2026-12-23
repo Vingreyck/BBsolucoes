@@ -2,6 +2,7 @@ import { asc, eq, sql } from "drizzle-orm";
 import { AlertTriangle, Info } from "lucide-react";
 
 import { exigirUsuario } from "@/auth/sessao";
+import { FABRICANTE_ROTULO } from "@/collectors/rotulos";
 import { db, schema } from "@/db";
 
 import { Cabecalho, Dados } from "../_ui";
@@ -26,17 +27,6 @@ export const dynamic = "force-dynamic";
 
 /** Acima disto a coleta está claramente parada, não apenas atrasada. */
 const HORAS_PARA_ALARME = 6;
-
-const FABRICANTE_ROTULO: Record<string, string> = {
-  growatt: "Growatt",
-  huawei: "Huawei FusionSolar",
-  solis: "SolisCloud",
-  foxess: "FoxESS",
-  hoymiles: "Hoymiles",
-  solarportal_plus: "SolarPortal+ (GoodWe)",
-  nep: "NEP",
-  outro: "Outro",
-};
 
 function horasDesde(data: Date | null): number | null {
   if (!data) return null;

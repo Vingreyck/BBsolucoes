@@ -76,13 +76,15 @@ async function pedidosPendentes(empresaId: string): Promise<number> {
 export default async function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
-  const usuario = await usuarioAtual();
+  const cabecalhos = await headers();
+  // O acompanhamento do cliente (`/acompanhar/…`) abre sem o menu até para quem é da equipe.
+  const usuario = cabecalhos.has("x-pagina-publica") ? null : await usuarioAtual();
 
   // O número da vez, sorteado no `middleware.ts`: sem ele a política de conteúdo
   // barraria os scripts abaixo, como barra qualquer script escrito no HTML.
   // O navegador esconde o `nonce` depois de usar (segurança), e o React acusava
   // "diferença na hidratação" — daí o `suppressHydrationWarning` nesses scripts.
-  const nonce = (await headers()).get("x-nonce") ?? undefined;
+  const nonce = cabecalhos.get("x-nonce") ?? undefined;
 
   // Sem sessão não há menu: login e páginas públicas ficam limpas. O tema
   // (claro/escuro) vale aqui também, para a tela de entrada abrir como a pessoa deixou.

@@ -14,7 +14,8 @@ import { limparNome, pastaDoCliente } from "./pastas";
  *
  * São dois portões para o mesmo lugar — a equipe, pela tela do dossiê, e o
  * próprio cliente, pelo link de acompanhamento. Quem confere a permissão e o
- * conteúdo do arquivo é quem chama; daqui para dentro é igual para os dois.
+ * conteúdo do arquivo é quem chama. A diferença daqui para dentro é uma: papel
+ * assinado que o cliente manda fica "a conferir" até o escritório aceitar.
  */
 
 /** 60 MB. O maior memorial escaneado do Drive da BB tem 30. */
@@ -83,6 +84,7 @@ export async function receberDocumento(
   // A pasta que o cliente já tem no Drive, ou uma nova sob CLIENTES <ano>.
   const pastaId = await pastaDoCliente(d.empresaId, projeto.cliente);
   const base = nomeBase(d.tipo, projeto.cliente.nome, d.assinado);
+  const conferir = d.assinado && d.usuarioId === null;
 
   const escolherNome = async () => {
     const usados = await db
@@ -127,7 +129,13 @@ export async function receberDocumento(
             tipo: d.tipo,
             // Contrato sem a marca "Já está assinado" é a via ainda sem assinatura: não
             // conta como entregue, e a esteira só anda quando a assinada chegar.
-            status: d.assinado ? "assinado" : d.tipo === "contrato" ? "aguardando_assinatura" : "indefinido",
+            status: conferir
+              ? "conferir"
+              : d.assinado
+                ? "assinado"
+                : d.tipo === "contrato"
+                  ? "aguardando_assinatura"
+                  : "indefinido",
             versao,
             nomeArquivo: nome,
             caminho: "",
@@ -151,7 +159,7 @@ export async function receberDocumento(
 
         // O contrato assinado marca o dia em que o cliente assinou (a métrica de dias
         // desde a assinatura parte daqui). Só o primeiro vale: versão nova não zera.
-        if (d.tipo === "contrato" && d.assinado) {
+        if (d.tipo === "contrato" && d.assinado && !conferir) {
           await tx
             .update(schema.projeto)
             .set({ contratoAssinadoEm: sql`coalesce(${schema.projeto.contratoAssinadoEm}, now())` })

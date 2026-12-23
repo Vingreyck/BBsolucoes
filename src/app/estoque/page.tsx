@@ -218,7 +218,7 @@ export default async function Estoque({
                                   )}
                                   {i.codigo && <span>cód. {i.codigo}</span>}
                                   {i.ean && <span>barras {i.ean}</span>}
-                                  {i.custo !== null && <span>custo {i.custo.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</span>}
+                                  {i.custo !== null && <span>valor {i.custo.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</span>}
                                   {i.modeloEquipamentoId && nomeDoModelo.has(i.modeloEquipamentoId) && (
                                     <span>catálogo: {nomeDoModelo.get(i.modeloEquipamentoId)}</span>
                                   )}
@@ -280,7 +280,7 @@ export default async function Estoque({
                                 rotulo="Editar"
                                 icone={<Settings2 size={14} aria-hidden />}
                                 titulo={`Editar · ${i.nome}`}
-                                descricao="Nome, unidade, aviso de estoque baixo e ligação com o catálogo de equipamentos."
+                                descricao="Nome, unidade, valor, aviso de estoque baixo e ligação com o catálogo de equipamentos."
                               >
                                 <form action={salvarItemAction.bind(null, i.id)} className="form-ficha">
                                   <input type="hidden" name="volta" value={aqui} />
@@ -309,6 +309,16 @@ export default async function Estoque({
                                       />
                                     </label>
                                   </div>
+                                  <label>
+                                    Valor unitário (R$)
+                                    <input
+                                      name="valor"
+                                      inputMode="decimal"
+                                      defaultValue={i.custo === null ? "" : i.custo.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                                      placeholder="sem valor"
+                                      maxLength={20}
+                                    />
+                                  </label>
                                   <label>
                                     Modelo do catálogo
                                     <select name="modelo" defaultValue={i.modeloEquipamentoId ?? ""}>

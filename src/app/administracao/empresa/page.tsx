@@ -16,6 +16,7 @@ const ERROS: Record<string, string> = {
   cnpj: "O CNPJ precisa ter 14 dígitos.",
   "logo-grande": "O logo passou de 1 MB. Exporte uma versão menor (PNG ou JPEG).",
   "logo-tipo": "O logo precisa ser PNG ou JPEG.",
+  "logo-abre": "Este arquivo não abre dentro do PDF. Exporte de novo como PNG ou JPEG comum, com até 4.000 × 3.000 pontos.",
 };
 
 /**

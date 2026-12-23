@@ -5,6 +5,7 @@ import React from "react";
 type ReactPdf = typeof import("@react-pdf/renderer");
 
 import { datasIsoNoTexto } from "../datas";
+import { imagemParaPdf } from "../documentos/imagem-no-pdf";
 import { bytesDoAnexo } from "./anexos";
 import { numeroBr, textoDaResposta } from "./formatar";
 import { tempoEmCampo, type OsCompleta } from "./consultas";
@@ -45,7 +46,7 @@ const COR = {
   ruim: "#9b2c2c",
 };
 
-type Fotos = Map<string, { data: Buffer; format: "jpg" | "png" }>;
+type Fotos = Map<string, Buffer>;
 type Item = OsCompleta["checklist"][number];
 
 function enderecoDo(c: OsCompleta["cliente"]): string {
@@ -175,19 +176,26 @@ function montar(R: ReactPdf) {
 
   const videosDo = (anexos: { mime: string | null }[]) => anexos.filter((a) => a.mime?.startsWith("video/")).length;
 
-  function GradeDeFotos({ anexos, fotos }: { anexos: { id: string; capturadoEm: Date | null }[]; fotos: Fotos }) {
+  function GradeDeFotos({ anexos, fotos }: { anexos: { id: string; mime: string | null; capturadoEm: Date | null }[]; fotos: Fotos }) {
     const comImagem = anexos.filter((a) => fotos.has(a.id));
-    if (!comImagem.length) return null;
+    const fora = anexos.filter((a) => a.mime?.startsWith("image/")).length - comImagem.length;
     return (
-      <View style={s.fotos}>
-        {comImagem.map((a) => (
-          <View key={a.id} wrap={false}>
-            {/* eslint-disable-next-line jsx-a11y/alt-text -- react-pdf não tem alt */}
-            <Image src={fotos.get(a.id)!} style={s.foto} />
-            <Text style={s.legenda}>{a.capturadoEm ? `Tirada em ${formatarInstante(a.capturadoEm)}` : ""}</Text>
+      <>
+        {comImagem.length > 0 && (
+          <View style={s.fotos}>
+            {comImagem.map((a) => (
+              <View key={a.id} wrap={false}>
+                {/* eslint-disable-next-line jsx-a11y/alt-text -- react-pdf não tem alt */}
+                <Image src={fotos.get(a.id)!} style={s.foto} />
+                <Text style={s.legenda}>{a.capturadoEm ? `Tirada em ${formatarInstante(a.capturadoEm)}` : ""}</Text>
+              </View>
+            ))}
           </View>
-        ))}
-      </View>
+        )}
+        {fora > 0 && (
+          <Text style={s.legenda}>{fora === 1 ? "1 foto não pôde entrar neste relatório." : `${fora} fotos não puderam entrar neste relatório.`}</Text>
+        )}
+      </>
     );
   }
 
@@ -361,17 +369,21 @@ async function biblioteca() {
   return montado;
 }
 
-/** Baixa as imagens do Drive, quatro de cada vez. Foto que falhar fica de fora. */
+/**
+ * Baixa as imagens do Drive, quatro de cada vez, e confere cada uma. A que não
+ * veio ou não abre fica de fora, e o relatório diz que ficou.
+ */
 async function carregarFotos(os: OsCompleta): Promise<Fotos> {
   const anexos = os.anexos.filter((a) => a.mime === "image/jpeg" || a.mime === "image/png");
   const fotos: Fotos = new Map();
   for (let i = 0; i < anexos.length; i += 4) {
-    const lote = anexos.slice(i, i + 4);
-    const bytes = await Promise.all(lote.map((a) => bytesDoAnexo(a)));
-    lote.forEach((a, j) => {
-      const b = bytes[j];
-      if (b) fotos.set(a.id, { data: Buffer.from(b), format: a.mime === "image/png" ? "png" : "jpg" });
-    });
+    await Promise.all(
+      anexos.slice(i, i + 4).map(async (a) => {
+        const bytes = await bytesDoAnexo(a);
+        const imagem = bytes && (await imagemParaPdf(bytes, a.mime!));
+        if (imagem) fotos.set(a.id, imagem.dados);
+      }),
+    );
   }
   return fotos;
 }
