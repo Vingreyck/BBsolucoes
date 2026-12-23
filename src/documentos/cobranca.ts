@@ -59,10 +59,16 @@ export interface Exigencia {
   etapa: { ordem: number };
 }
 
+/** Está na pasta, mas não vale como entregue: arquivo de trabalho ou o que voltou para o cliente. */
+export function naoConta(status: string): boolean {
+  return status === "trabalho" || status === "devolvido";
+}
+
 /**
  * Os tipos que contam como entregues.
  *
- * Arquivo de trabalho (`.dwg`, `.xlsm`) não conta. Documento que exige
+ * Arquivo de trabalho (`.dwg`, `.xlsm`) não conta, nem o que foi devolvido ao
+ * cliente (foto ruim, falta página). Documento que exige
  * assinatura e está marcado "falta assinar" também não: o contrato enviado ao
  * cliente só vale quando volta assinado. "Indefinido" conta — quase nenhum
  * nome de arquivo diz se foi assinado, e cobrar assinatura disso acusaria
@@ -74,7 +80,7 @@ export function tiposEntregues(
 ): Set<string> {
   return new Set(
     docs
-      .filter((d) => d.status !== "trabalho" && !(exigemAssinatura.has(d.tipo) && d.status === "aguardando_assinatura"))
+      .filter((d) => !naoConta(d.status) && !(exigemAssinatura.has(d.tipo) && d.status === "aguardando_assinatura"))
       .map((d) => d.tipo),
   );
 }
@@ -118,19 +124,32 @@ export function primeiroNome(nome: string): string {
  *
  * A segunda cobrança muda a abertura ("passando para lembrar"): mandar a mesma
  * mensagem idêntica de novo soa como robô.
+ *
+ * Com o `link` do acompanhamento, o cliente manda por lá e o documento já entra
+ * na pasta certa, sem ninguém baixar do WhatsApp e subir de novo. O que voltou
+ * (`devolvidos`) vai com o motivo, senão ele manda a mesma foto outra vez.
  */
 export function mensagemDeCobranca(d: {
   cliente: string;
   empresa: string;
   tipos: string[];
   jaCobrado: boolean;
+  link?: string | null;
+  /** Tipo → por que o que ele mandou não serviu. */
+  devolvidos?: Record<string, string>;
 }): string {
   const nome = primeiroNome(d.cliente);
-  const pedidos = pedidosAoCliente(d.tipos).map((t) => `• ${PEDIDO_AO_CLIENTE[t]}`);
+  const pedidos = pedidosAoCliente(d.tipos).map((t) => {
+    const motivo = d.devolvidos?.[t];
+    return `• ${PEDIDO_AO_CLIENTE[t]}${motivo ? `. O que chegou não serviu: ${motivo.replace(/[.\s]+$/, "")}` : ""}`;
+  });
   const abertura = d.jaCobrado
     ? `Olá${nome ? `, ${nome}` : ""}! Aqui é da ${d.empresa}, passando para lembrar: para seguir com o seu projeto de energia solar, ainda falta${pedidos.length > 1 ? "m" : ""}:`
     : `Olá${nome ? `, ${nome}` : ""}! Aqui é da ${d.empresa}. Para seguir com o seu projeto de energia solar, precisamos de:`;
-  return [abertura, ...pedidos, "", "Pode mandar por aqui mesmo — foto pelo celular serve. Obrigado!"].join("\n");
+  const fim = d.link
+    ? ["Mande por este link, que também mostra em que passo está o seu projeto:", d.link, "", "Se preferir, mande por aqui mesmo. Foto pelo celular serve. Obrigado!"]
+    : ["Pode mandar por aqui mesmo — foto pelo celular serve. Obrigado!"];
+  return [abertura, ...pedidos, "", ...fim].join("\n");
 }
 
 export function linkWhatsapp(numero: string, texto: string): string {

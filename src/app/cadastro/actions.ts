@@ -3,7 +3,6 @@
 import { and, asc, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 
-import { exigirUsuario } from "@/auth/sessao";
 import { db } from "@/db";
 import {
   cliente as clienteTable,
@@ -14,6 +13,7 @@ import {
   usina as usinaTable,
   vinculoPortal as vinculoTable,
 } from "@/db/schema";
+import { exigirAtorWeb, exigirGestaoWeb, type Ator } from "@/os/acesso";
 
 import { TOTAL_PASSOS } from "./passos";
 
@@ -47,7 +47,8 @@ const numero = (d: FormData, campo: string) => {
  * se o navegador fechar.
  */
 export async function salvarPasso1(dados: FormData): Promise<void> {
-  const usuario = await exigirUsuario();
+  // Cria cliente e projeto: é da gestão, como em "Novo projeto".
+  const usuario = await exigirGestaoWeb();
 
   const nomeCliente = texto(dados, "cliente");
   const nomeUsina = texto(dados, "usina") ?? nomeCliente;
@@ -159,9 +160,12 @@ export async function salvarPasso1(dados: FormData): Promise<void> {
  * Os passos 2 a 5 recebem o id da usina pela URL. Sem conferir a empresa, o id
  * de uma usina de outra empresa seria aceito e alterado — o sistema é
  * multiempresa desde a primeira migration.
+ *
+ * Os passos 2 a 4 (vistoria, inversor, módulos) são o que o técnico também
+ * preenche; quem abre a ficha e quem fecha (valor do contrato) é a gestão.
  */
-async function exigirUsinaDaEmpresa(usinaId: string) {
-  const usuario = await exigirUsuario();
+async function exigirUsinaDaEmpresa(usinaId: string, exigir: () => Promise<Ator> = exigirAtorWeb): Promise<Ator> {
+  const usuario = await exigir();
   const usina = await db.query.usina.findFirst({
     where: and(eq(usinaTable.id, usinaId), eq(usinaTable.empresaId, usuario.empresaId)),
     columns: { id: true },
@@ -264,29 +268,34 @@ export async function salvarPasso4(usinaId: string, dados: FormData): Promise<vo
 
 /** Passo 5: fecha a ficha. O contrato fica no projeto, não na usina. */
 export async function salvarPasso5(usinaId: string, dados: FormData): Promise<void> {
-  await exigirUsinaDaEmpresa(usinaId);
+  await exigirUsinaDaEmpresa(usinaId, exigirGestaoWeb);
 
   const valor = numero(dados, "valor");
-  const projeto = await db.query.projeto.findFirst({
-    where: eq(projetoTable.usinaId, usinaId),
-  });
+  const numeroArt = texto(dados, "numeroArt");
+  const linkDrive = texto(dados, "linkDrive");
 
-  if (projeto) {
-    await db
-      .update(projetoTable)
-      .set({
-        valor: valor !== null ? String(valor) : null,
-        numeroArt: texto(dados, "numeroArt"),
-      })
-      .where(eq(projetoTable.id, projeto.id));
+  // Campo em branco não apaga: a tela não mostra o valor nem a ART que já estão
+  // no projeto, e reabrir a ficha só para concluir zerava os dois.
+  if (valor !== null || numeroArt) {
+    const projeto = await db.query.projeto.findFirst({
+      where: eq(projetoTable.usinaId, usinaId),
+      columns: { id: true },
+    });
+    if (projeto) {
+      await db
+        .update(projetoTable)
+        .set({
+          ...(valor !== null ? { valor: String(valor) } : {}),
+          ...(numeroArt ? { numeroArt } : {}),
+          atualizadoEm: new Date(),
+        })
+        .where(eq(projetoTable.id, projeto.id));
+    }
   }
 
   await db
     .update(usinaTable)
-    .set({
-      linkDrive: texto(dados, "linkDrive"),
-      cadastroPasso: TOTAL_PASSOS,
-    })
+    .set({ ...(linkDrive ? { linkDrive } : {}), cadastroPasso: TOTAL_PASSOS })
     .where(eq(usinaTable.id, usinaId));
 
   redirect(`/usinas?busca=${encodeURIComponent(texto(dados, "nomeUsina") ?? "")}`);

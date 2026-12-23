@@ -1,5 +1,5 @@
 import { and, asc, eq } from "drizzle-orm";
-import { ArrowLeftRight, Package, PackageMinus, PackagePlus, PencilLine, Scale, ScanBarcode, Search, Settings2 } from "lucide-react";
+import { ArrowLeftRight, FileDown, Package, PackageMinus, PackagePlus, PencilLine, Scale, ScanBarcode, Search, Settings2 } from "lucide-react";
 import Link from "next/link";
 
 import { db, schema } from "@/db";
@@ -88,6 +88,9 @@ export default async function Estoque({
         meta="O saldo de cada item. Entra pela nota fiscal, pelo pedido ou à mão; sai sozinho quando o técnico registra o material usado na OS."
         acoes={
           <>
+            <Link href="/estoque/relatorio" className="botao secundario">
+              <FileDown size={15} aria-hidden /> Relatório / PDF
+            </Link>
             <Link href="/estoque/movimentos" className="botao secundario">
               <ArrowLeftRight size={15} aria-hidden /> Movimentos
             </Link>

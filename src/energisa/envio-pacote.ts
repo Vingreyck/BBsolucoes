@@ -1,6 +1,7 @@
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 
 import { db, schema } from "@/db";
+import { naoConta } from "@/documentos/cobranca";
 import { distribuidoraDaCidade } from "@/projeto/da-vistoria";
 
 import { conferirEnvio, dadosParaOPortal, DOCUMENTOS_DO_ENVIO, type CampoDoPortal, type ItemDoEnvio } from "./envio";
@@ -64,12 +65,12 @@ export async function pacoteDeEnvio(empresaId: string, projetoId: string): Promi
   ]);
 
   // Vale o que conta como entregue no dossiê (`tiposEntregues`): nem arquivo de
-  // trabalho, nem o que exige assinatura e ainda espera por ela. Entre os que
+  // trabalho, nem o que voltou para o cliente, nem o que exige assinatura e ainda espera por ela. Entre os que
   // valem, o da venda antes do da pessoa, e a versão mais nova.
   const exigeAssinatura = new Set(assinatura.map((e) => e.tipo));
   const melhor = new Map<string, (typeof docs)[number]>();
   for (const d of docs) {
-    if (d.status === "trabalho" || (exigeAssinatura.has(d.tipo) && d.status === "aguardando_assinatura")) continue;
+    if (naoConta(d.status) || (exigeAssinatura.has(d.tipo) && d.status === "aguardando_assinatura")) continue;
     const atual = melhor.get(d.tipo);
     const nota = (x: typeof d) => (x.projetoId ? 1_000_000 : 0) + x.versao;
     if (!atual || nota(d) > nota(atual)) melhor.set(d.tipo, d);

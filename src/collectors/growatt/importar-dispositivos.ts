@@ -4,6 +4,7 @@ import ExcelJS from "exceljs";
 import { and, eq } from "drizzle-orm";
 
 import { db, schema } from "../../db";
+import { empresaPrincipal } from "../../db/empresa-principal";
 
 /**
  * Importa a lista de dispositivos exportada do Growatt OSS.
@@ -127,7 +128,7 @@ async function main() {
     process.exit(1);
   }
 
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal("growatt");
   if (!empresa) {
     console.error("Nenhuma empresa no banco. Rode `npm run db:seed` primeiro.");
     process.exit(1);

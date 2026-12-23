@@ -116,6 +116,15 @@ export async function situacaoDosDocumentos(
 }
 
 /**
+ * O documento entrou mas a esteira não andou por um erro: fica no log. Quem
+ * enviou não perde o envio por isso, e a rotina do dia confere de novo.
+ */
+export function naoAndou(projetoId: string, erro: unknown): null {
+  console.error(`[esteira] o projeto ${projetoId} não andou pelos documentos:`, erro instanceof Error ? erro.message : erro);
+  return null;
+}
+
+/**
  * Anda o projeto se a papelada da etapa dele está completa.
  *
  * Chamada depois de todo jeito de um documento entrar (envio pela tela, foto da
@@ -134,7 +143,7 @@ export async function avancarPorDocumentos(
   for (let passo = 0; passo < 3; passo++) {
     const projeto = await db.query.projeto.findFirst({
       where: and(eq(schema.projeto.id, projetoId), eq(schema.projeto.empresaId, empresaId)),
-      columns: { id: true, clienteId: true, situacao: true, protocoloConcessionaria: true },
+      columns: { id: true, clienteId: true, situacao: true, etapaId: true, protocoloConcessionaria: true },
       with: { etapa: { columns: { slug: true, ordem: true } } },
     });
     if (!projeto || projeto.situacao !== "em_andamento") break;
@@ -158,6 +167,7 @@ export async function avancarPorDocumentos(
       projetoId: projeto.id,
       direcao: "avancar",
       usuarioId,
+      deEtapaId: projeto.etapaId,
       observacao:
         slug === "contrato"
           ? "Automático: o contrato voltou assinado."

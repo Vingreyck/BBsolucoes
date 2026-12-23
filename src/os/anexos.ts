@@ -4,6 +4,7 @@ import { and, asc, eq, like } from "drizzle-orm";
 
 import { ehUuid } from "@/app-movel/http";
 import { db, schema } from "@/db";
+import { violouUnico } from "@/db/erros";
 import {
   baixarArquivo,
   driveConfigurado,
@@ -13,7 +14,7 @@ import {
   moverParaLixeira,
 } from "@/documentos/drive";
 import { limparNome, pastaDoCliente } from "@/documentos/pastas";
-import { avancarPorDocumentos } from "@/projeto/automatico";
+import { avancarPorDocumentos, naoAndou } from "@/projeto/automatico";
 
 import {
   apagarDoDeposito,
@@ -25,7 +26,6 @@ import {
 } from "./deposito-local";
 
 import { ErroOs, podeExecutar, podeVer, type Ator } from "./acesso";
-import { violouUnico } from "./fluxo";
 import { relogioDe } from "./relogio";
 import { EXTENSAO, tipoReal, TAMANHO_MAXIMO_VIDEO } from "./tipo-arquivo";
 import { recalcularItem } from "./respostas";
@@ -216,7 +216,9 @@ export async function anexar(ator: Ator, osId: string, novo: NovoAnexo): Promise
     // A foto entrou no dossiê (foto do padrão, conta de luz): a etapa de
     // documentos pode ter ficado completa.
     if (resultado.documentoId && os.projetoId) {
-      void avancarPorDocumentos(os.empresaId, os.projetoId, ator.origem === "sistema" ? null : ator.id).catch(() => null);
+      void avancarPorDocumentos(os.empresaId, os.projetoId, ator.origem === "sistema" ? null : ator.id).catch((e) =>
+        naoAndou(os.projetoId!, e),
+      );
     }
     return resultado;
   } catch (e) {
@@ -387,7 +389,7 @@ export async function subirPendente(anexoId: string): Promise<boolean> {
     });
     if (!gravou) await moverParaLixeira(enviado.id).catch(() => undefined);
     if (gravou && item?.tipoDocumento && os.projetoId && categoria !== "video") {
-      await avancarPorDocumentos(os.empresaId, os.projetoId, anexo.enviadoPorId).catch(() => null);
+      await avancarPorDocumentos(os.empresaId, os.projetoId, anexo.enviadoPorId).catch((e) => naoAndou(os.projetoId!, e));
     }
     apagarDoDeposito(arquivo);
     return gravou;

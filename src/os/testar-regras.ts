@@ -12,7 +12,7 @@
 
 import { cumprido, faltaNoItem, type ItemParaRegra, type SituacaoDoItem } from "./regras-item";
 import { avaliarRodada } from "../sistema/alertas";
-import { verificarBackupExterno, verificarBackupLocal, verificarColetor, verificarDisco } from "../sistema/saude";
+import { verificarBackupExterno, verificarBackupLocal, verificarColetor, verificarDisco, verificarPortais } from "../sistema/saude";
 import { classesDaPilha, desembaralhar, lerClasses } from "../sistema/retrace";
 import { avaliarVersao, lerMinimos } from "../app-movel/versao";
 import { lerDsn, montarEnvelope } from "../sistema/sentry";
@@ -83,7 +83,7 @@ import {
   resumirMes,
   ultimoMesFechado,
 } from "../geracao/relatorio-mensal";
-import { montarAssertiva, montarMensagem } from "../push/fcm";
+import { aparelhoMorreu, montarAssertiva, montarMensagem } from "../push/fcm";
 import { montarCorpoApns, montarJwtApns, tokenMorto } from "../push/apns";
 import { quandoLegivel, textoDoAviso } from "../push/texto";
 import { generateKeyPairSync, randomBytes, scryptSync, verify } from "node:crypto";
@@ -131,6 +131,10 @@ import {
 } from "../projeto/da-vistoria";
 import { readFileSync } from "node:fs";
 import { testarPdfDoAssistente, testarPropostaCompleta } from "../proposta/testar-proposta-completa";
+import { testarAnalise } from "../estoque/testar-analise";
+import { testarDeteccao } from "../geracao/testar-deteccao";
+import { testarAvisos } from "../avisos/testar-avisos";
+import { testarPlanilha } from "../dados/testar-planilha";
 import { testarEstoque } from "../estoque/testar-estoque";
 
 let falhas = 0;
@@ -235,6 +239,9 @@ const falhou = (nome: string, critica = false) => ({ nome, estado: "falhou" as c
   confere(avaliarRodada([ok("x")], {}, 90).alerta, "disco a 90% alerta");
   const pulada = avaliarRodada([{ nome: "Coleta Growatt", estado: "pulada" }], { "Coleta Growatt": 2 }, 40);
   confere(pulada.falhasSeguidas["Coleta Growatt"] === 2, "etapa pulada não zera a contagem");
+  const denoite = avaliarRodada([{ nome: "Coleta Growatt", estado: "pulada", pausa: true }], { "Coleta Growatt": 5 }, 40);
+  confere(denoite.alerta && denoite.motivos[0].includes("5 rodadas"), "a noite não apaga o aviso da etapa que vinha quebrada");
+  confere(!avaliarRodada([{ nome: "Coleta Growatt", estado: "pulada" }], { "Coleta Growatt": 5 }, 40).alerta, "credencial tirada de propósito não fica avisando");
 }
 {
   const agora = Date.parse("2026-10-28T12:00:00Z");
@@ -251,6 +258,12 @@ const falhou = (nome: string, critica = false) => ({ nome, estado: "falhou" as c
   confere(!verificarBackupExterno(true, { ok: false, quando: h(1), erro: "x" }, agora).ok, "envio ao Drive que falhou: problema");
   confere(!verificarBackupExterno(true, { ok: true, quando: h(50) }, agora).ok, "envio ao Drive de 50 h: problema");
   confere(verificarDisco(70).ok && !verificarDisco(85).ok, "disco: 70% ok, 85% problema");
+  const conta = (apelido: string, horas: number | null) => ({ apelido, ultimaColetaEm: horas === null ? null : new Date(agora - horas * 3_600_000) });
+  confere(verificarPortais([conta("growatt", 10), conta("foxess", 1)], agora).ok, "a pausa da noite não é portal parado");
+  const parado = verificarPortais([conta("growatt", 30), conta("foxess", 1)], agora);
+  confere(!parado.ok && parado.detalhe === "growatt sem coletar há 30 h", "uma conta parada aparece mesmo com a outra em dia");
+  confere(!verificarPortais([conta("solis", null)], agora).ok, "conta que nunca coletou é problema");
+  confere(verificarPortais([], agora).ok, "sem usina ativa não há o que cobrar");
 }
 
 
@@ -606,6 +619,10 @@ async function testarRetrace() {
   igual(textoDoAviso("cancelada", { numero: 1, urgente: true }).titulo, "Ordem de serviço cancelada", "cancelada não vira urgente");
   igual(textoDoAviso("atribuida", { numero: 7, urgente: false }).corpo, "#0007", "sem cliente nem data, só o número");
   const msg = montarMensagem("tok", { titulo: "t", corpo: "c", dados: { osId: "x" } }).message;
+  confere(aparelhoMorreu('{"error":{"code":404,"details":[{"errorCode":"UNREGISTERED"}]}}'), "app desinstalado: o aparelho sai da lista");
+  confere(aparelhoMorreu('{"error":{"message":"The registration token is not a valid FCM registration token","status":"INVALID_ARGUMENT"}}'), "token que não existe: sai da lista");
+  confere(!aparelhoMorreu('{"error":{"message":"Invalid value at message.data","status":"INVALID_ARGUMENT"}}'), "mensagem mal montada não apaga o celular de ninguém");
+  confere(!aparelhoMorreu('{"error":{"code":404,"status":"NOT_FOUND"}}'), "projeto errado na chave não apaga o celular de ninguém");
   confere(msg.token === "tok" && msg.android.priority === "HIGH" && msg.data.osId === "x", "mensagem FCM: token, prioridade alta e dados");
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwt = montarAssertiva({ client_email: "a@b.iam", private_key: privateKey.export({ type: "pkcs8", format: "pem" }).toString() }, 1_700_000_000_000);
@@ -1380,6 +1397,10 @@ testarRetrace()
   .then(testarPropostaPdf)
   .then(() => testarPdfDoAssistente(confere, igual))
   .then(() => testarEstoque(confere, igual))
+  .then(() => testarAnalise(confere))
+  .then(() => testarDeteccao(confere))
+  .then(() => testarAvisos(confere))
+  .then(() => testarPlanilha(confere))
   .then(() => {
     console.log(falhas === 0 ? `✓ ${total} conferências, nenhuma falha.` : `✗ ${falhas} de ${total} falharam.`);
     process.exit(falhas === 0 ? 0 : 1);

@@ -3,9 +3,9 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
-import { exigirUsuario } from "@/auth/sessao";
 import { db } from "@/db";
 import { alerta as alertaTable } from "@/db/schema";
+import { exigirAtorWeb, exigirGestaoWeb } from "@/os/acesso";
 
 import { abrirOsDoAlerta } from "../os/actions";
 
@@ -35,7 +35,7 @@ function ids(dados: FormData): string[] {
  * sabe do problema sem ter ido lá.
  */
 export async function reconhecerAlertas(dados: FormData): Promise<void> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirAtorWeb();
   const lista = ids(dados);
   if (!lista.length) return;
   await db
@@ -46,8 +46,12 @@ export async function reconhecerAlertas(dados: FormData): Promise<void> {
   revalidatePath("/", "layout");
 }
 
+/**
+ * Fechar um alerta à mão é da gestão: some da tela e do número do menu, e a
+ * usina pode continuar parada. (Quem conserta fecha pela OS concluída.)
+ */
 export async function resolverAlertas(dados: FormData): Promise<void> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirGestaoWeb();
   const lista = ids(dados);
   if (!lista.length) return;
   await db
@@ -69,7 +73,7 @@ export async function resolverAlertas(dados: FormData): Promise<void> {
  * a exceção seguir.
  */
 export async function abrirOsDoGrupo(dados: FormData): Promise<void> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirGestaoWeb();
   const [maisRecente, ...outros] = ids(dados);
   if (!maisRecente) return;
 

@@ -7,6 +7,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { db, schema } from "@/db";
+import { violouUnico } from "@/db/erros";
 import { tipoDoDocumento } from "@/documentos/conteudo";
 import { baixarArquivo, driveConfigurado, idDoLink } from "@/documentos/drive";
 import type { TipoDeEquipamento } from "@/equipamentos/regras";
@@ -217,7 +218,8 @@ export async function gerarPropostaDoAssistente(projetoId: string, origem: strin
       });
       break;
     } catch (e) {
-      if ((e as { code?: string })?.code !== "23505" || tentativa === 2) throw e;
+      // Outra proposta pegou o mesmo número neste instante: tenta com o seguinte.
+      if (!violouUnico(e, "proposta_numero_uq") || tentativa === 2) throw e;
     }
   }
 

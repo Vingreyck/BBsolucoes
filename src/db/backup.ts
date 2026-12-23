@@ -1,7 +1,7 @@
 import "dotenv/config";
 
 import { execFile } from "node:child_process";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from "node:fs";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { createGzip } from "node:zlib";
 import { promisify } from "node:util";
@@ -57,6 +57,9 @@ const MANTER_PADRAO = 7;
  */
 const TAMANHO_MINIMO = 20 * 1024;
 
+/** O nome da cópia enquanto ela ainda está sendo gravada. */
+const PREFIXO_PARCIAL = "parcial-";
+
 function agora(): string {
   const d = new Date();
   const p = (n: number) => String(n).padStart(2, "0");
@@ -92,6 +95,14 @@ async function main() {
 
   mkdirSync(PASTA, { recursive: true });
   const destino = join(PASTA, `selebi-${agora()}.sql.gz`);
+  /**
+   * A cópia nasce com outro nome e só vira `selebi-…` depois de conferida. Antes
+   * ela já nascia com o nome definitivo: um disco cheio ou um container
+   * reiniciado no meio deixava um arquivo cortado que contava como "cópia de
+   * hoje", e nenhuma outra era feita até o dia seguinte.
+   */
+  const parcial = join(PASTA, `${PREFIXO_PARCIAL}${process.pid}.sql.gz`);
+  for (const nome of readdirSync(PASTA)) if (nome.startsWith(PREFIXO_PARCIAL)) rmSync(join(PASTA, nome), { force: true });
 
   console.log(`Copiando ${BANCO} de ${CONTAINER}...`);
 
@@ -192,19 +203,25 @@ async function main() {
     process.exit(1);
   }
 
-  await new Promise<void>((resolve, reject) => {
-    const saida = createWriteStream(destino);
-    const gzip = createGzip({ level: 9 });
-    gzip.pipe(saida);
-    saida.on("finish", resolve);
-    saida.on("error", reject);
-    gzip.on("error", reject);
-    gzip.end(sql);
-  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const saida = createWriteStream(parcial);
+      const gzip = createGzip({ level: 9 });
+      gzip.pipe(saida);
+      saida.on("finish", resolve);
+      saida.on("error", reject);
+      gzip.on("error", reject);
+      gzip.end(sql);
+    });
+  } catch (erro) {
+    rmSync(parcial, { force: true });
+    console.error("Não consegui gravar a cópia:", erro instanceof Error ? erro.message : erro);
+    process.exit(1);
+  }
 
-  const tamanho = statSync(destino).size;
+  const tamanho = statSync(parcial).size;
   if (tamanho < TAMANHO_MINIMO) {
-    unlinkSync(destino);
+    rmSync(parcial, { force: true });
     console.error(
       `O arquivo saiu com ${tamanho} bytes, pequeno demais para ser um backup ` +
         "deste banco. Apagado, para não dar falsa sensação de segurança.",
@@ -212,6 +229,7 @@ async function main() {
     process.exit(1);
   }
 
+  renameSync(parcial, destino);
   console.log(`  ${destino}  ${(tamanho / 1024 / 1024).toFixed(2)} MB`);
 
   // Limpa o que passou da janela.
@@ -221,7 +239,7 @@ async function main() {
     if (!nome.startsWith("selebi-") || !nome.endsWith(".sql.gz")) continue;
     const caminho = join(PASTA, nome);
     if (statSync(caminho).mtimeMs < limite) {
-      unlinkSync(caminho);
+      rmSync(caminho, { force: true });
       apagados++;
     }
   }
@@ -233,14 +251,14 @@ async function main() {
 
   const externaOk = await enviarCopiaExterna(destino);
 
-  // A instrução muda com o ambiente, como a própria cópia: em produção não há
-  // Docker dentro do container, e imprimir `docker exec -i  psql` com o nome
-  // vazio manda a pessoa colar um comando quebrado na pior hora possível.
+  // Restaurar é sempre num banco novo. Jogar a cópia por cima do banco em uso dá
+  // "já existe" e chave duplicada em cada tabela, e os dados estragados ficam.
   console.log(
     "\nPara restaurar:\n" +
       (CONTAINER
-        ? `  gunzip -c ${destino} | docker exec -i ${CONTAINER} psql -U ${USUARIO} -d ${BANCO}`
-        : `  gunzip -c ${destino} | docker compose exec -T db psql -U ${USUARIO} -d ${BANCO}`),
+        ? `  docker exec ${CONTAINER} createdb -U ${USUARIO} ${BANCO}_restaurado\n` +
+          `  gunzip -c ${destino} | docker exec -i ${CONTAINER} psql -v ON_ERROR_STOP=1 -U ${USUARIO} -d ${BANCO}_restaurado`
+        : `  bash scripts/restaurar.sh ${destino}`),
   );
   // A cópia local foi gravada; se a externa falhou, a etapa conta como falha —
   // é o que faz o alerta do coletor disparar. O código **2** (e não 1) diz "a

@@ -14,6 +14,7 @@ import {
   verificarBackupLocal,
   verificarColetor,
   verificarDisco,
+  verificarPortais,
   type Verificacao,
 } from "@/sistema/saude";
 
@@ -78,6 +79,22 @@ async function anexosPendentes(): Promise<Verificacao> {
   }
 }
 
+async function coletaDosPortais(): Promise<Verificacao> {
+  try {
+    const contas = await db
+      .select({ fabricante: schema.contaPortal.fabricante, ultimaColetaEm: schema.contaPortal.ultimaColetaEm })
+      .from(schema.contaPortal)
+      .where(
+        sql`exists (select 1 from vinculo_portal v join usina u on u.id = v.usina_id
+          where v.conta_portal_id = ${schema.contaPortal.id} and u.arquivada_em is null)`,
+      );
+    // Só o nome do fabricante: o apelido da conta é de quem cadastrou, e esta rota é pública.
+    return verificarPortais(contas.map((c) => ({ apelido: c.fabricante, ultimaColetaEm: c.ultimaColetaEm })));
+  } catch {
+    return { nome: "coleta dos portais", ok: false, detalhe: "não deu para conferir" };
+  }
+}
+
 function copiaLocalMaisNova(): number | null {
   try {
     const tempos = readdirSync("backups")
@@ -95,6 +112,7 @@ export async function GET() {
     await verificarDrive(),
     await anexosPendentes(),
     verificarColetor(lerEstadoColetor()),
+    await coletaDosPortais(),
     verificarBackupLocal(copiaLocalMaisNova()),
     verificarBackupExterno(Boolean(senhaDoBackup()), lerEstadoEnvio()),
     verificarDisco(usoDoDisco("/")),

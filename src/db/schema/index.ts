@@ -6,4 +6,5 @@ export * from "./monitoramento";
 export * from "./rastreamento";
 export * from "./energisa";
 export * from "./estoque";
+export * from "./avisos";
 export * from "./relations";

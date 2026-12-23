@@ -1,5 +1,4 @@
-import { usuarioAtual } from "@/auth/sessao";
-import { atorDaWeb, ErroOs } from "@/os/acesso";
+import { atorDaWebOuNulo, ErroOs } from "@/os/acesso";
 import { abrirAnexo } from "@/os/anexos";
 
 const ABRE_NO_NAVEGADOR = new Set(["image/jpeg", "image/png", "video/mp4", "video/quicktime", "application/pdf"]);
@@ -12,11 +11,12 @@ const ABRE_NO_NAVEGADOR = new Set(["image/jpeg", "image/png", "video/mp4", "vide
  * todas. O navegador guarda por uma hora, só para esta pessoa.
  */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const usuario = await usuarioAtual();
-  if (!usuario) return new Response("Entre no Selebi para ver esta foto.", { status: 401 });
+  // Sem sessão, ou com a senha provisória ainda por trocar, não abre nada.
+  const ator = await atorDaWebOuNulo();
+  if (!ator) return new Response("Entre no Selebi para ver esta foto.", { status: 401 });
   const { id } = await params;
   try {
-    const arquivo = await abrirAnexo(atorDaWeb(usuario), id);
+    const arquivo = await abrirAnexo(ator, id);
     // Só abre dentro do navegador o que é foto, vídeo ou PDF. Qualquer outro
     // tipo (um anexo antigo sem tipo gravado, cujo tipo viria do Drive) é
     // entregue como arquivo para baixar: um HTML ou SVG aberto aqui rodaria

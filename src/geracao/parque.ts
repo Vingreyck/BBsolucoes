@@ -1,4 +1,4 @@
-import { and, eq, isNull, max } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 
@@ -41,6 +41,10 @@ export interface GeracaoDoParque {
   /** kWh por kWp por dia, só das usinas com potência cadastrada. */
   rendimento: number | null;
   usinas: number;
+  /**
+   * A coleta da conta **mais atrasada** entre as que têm usina ativa. Com a mais
+   * nova, a FoxESS lida agora escondia a Growatt parada há dois dias.
+   */
   ultimaColeta: Date | null;
 }
 
@@ -76,10 +80,18 @@ export async function geracaoDoParque(empresaId: string, quantosDias = 30): Prom
       columns: { id: true, potenciaKwp: true },
     }),
     db
-      .select({ quando: max(schema.contaPortal.ultimaColetaEm) })
+      .select({
+        atrasada: sql<string | null>`min(${schema.contaPortal.ultimaColetaEm}) filter (where exists (
+          select 1 from vinculo_portal v join usina u on u.id = v.usina_id
+          where v.conta_portal_id = conta_portal.id and u.arquivada_em is null
+        ))`,
+        nova: sql<string | null>`max(${schema.contaPortal.ultimaColetaEm})`,
+      })
       .from(schema.contaPortal)
       .where(eq(schema.contaPortal.empresaId, empresaId)),
   ]);
+  // Sem usina ativa em conta nenhuma (logo depois do recomeço), vale a mais nova.
+  const quando = coleta?.atrasada ?? coleta?.nova ?? null;
 
   // Pelos ids das usinas, para o banco usar o índice (usina, granularidade, instante).
   const porUsina = usinas.length
@@ -123,7 +135,7 @@ export async function geracaoDoParque(empresaId: string, quantosDias = 30): Prom
     melhorDia,
     rendimento: kwpVezesDias > 0 ? kwhComPotencia / kwpVezesDias : null,
     usinas: usinas.length,
-    ultimaColeta: coleta?.quando ?? null,
+    ultimaColeta: quando ? new Date(quando) : null,
   };
   guardados.set(empresaId, { chave, valor, quando: Date.now() });
   return valor;

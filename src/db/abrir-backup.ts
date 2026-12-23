@@ -13,7 +13,8 @@ import { decifrar, senhaDoBackup } from "./cofre-backup";
  *
  *   BACKUP_SENHA='a senha do cofre' npm run backup:abrir -- selebi-2026-10-28-0700.sql.gz.cifrado
  *
- * Sai o `.sql.gz` ao lado, pronto para o `gunzip -c … | psql` de sempre.
+ * Sai o `.sql.gz` ao lado. Numa VM nova, com o banco ainda vazio, é só carregar;
+ * num sistema que já tem dados, use `scripts/restaurar.sh`.
  */
 
 async function main() {
@@ -37,7 +38,9 @@ async function main() {
   console.log(`Aberto: ${destino}`);
   console.log(
     "\nPara restaurar num banco vazio:\n" +
-      `  gunzip -c ${destino} | docker compose exec -T db psql -U postgres -d bbsolucoes -v ON_ERROR_STOP=1`,
+      `  gunzip -c ${destino} | docker compose exec -T db psql -U postgres -d bbsolucoes -v ON_ERROR_STOP=1\n` +
+      "\nNum sistema que já tem dados (nunca por cima do banco em uso):\n" +
+      `  bash scripts/restaurar.sh ${destino}`,
   );
 }
 

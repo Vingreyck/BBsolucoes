@@ -480,6 +480,10 @@ export const ordemServico = pgTable(
      * simultâneas leriam o mesmo máximo — é este índice que barra a segunda.
      */
     uniqueIndex("os_numero_uq").on(t.empresaId, t.numero),
+    /** Uma visita de volta por OS: dois cliques no botão não abrem duas. */
+    uniqueIndex("os_visita_volta_uq")
+      .on(t.osOrigemId)
+      .where(sql`${t.osOrigemId} IS NOT NULL AND ${t.descricao} LIKE 'Visita de volta%'`),
   ],
 );
 

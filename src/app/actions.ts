@@ -3,7 +3,7 @@
 import { revalidatePath } from "next/cache";
 
 import { exigirGestaoWeb } from "@/os/acesso";
-import { avancarPorDocumentos } from "@/projeto/automatico";
+import { avancarPorDocumentos, naoAndou } from "@/projeto/automatico";
 import { moverNaEsteira } from "@/projeto/esteira";
 
 /**
@@ -17,19 +17,22 @@ import { moverNaEsteira } from "@/projeto/esteira";
 export async function moverProjeto(
   projetoId: string,
   direcao: "avancar" | "voltar",
+  /** A etapa que a tela mostrava: dois cliques na seta movem uma etapa, e não duas. */
+  deEtapaId: string,
 ): Promise<void> {
   // Só a gestão (adm, engenheiro, vendedor) mexe na esteira de vendas: técnico e
   // estoque veem o projeto, mas as setas não são deles.
   const usuario = await exigirGestaoWeb();
-  await moverNaEsteira({
+  const nova = await moverNaEsteira({
     empresaId: usuario.empresaId,
     projetoId,
     direcao,
     usuarioId: usuario.id,
+    deEtapaId,
   });
   // Avançou para uma etapa de documentos que já está completa: segue sozinho.
-  if (direcao === "avancar") {
-    await avancarPorDocumentos(usuario.empresaId, projetoId, usuario.id).catch(() => null);
+  if (nova && direcao === "avancar") {
+    await avancarPorDocumentos(usuario.empresaId, projetoId, usuario.id).catch((e) => naoAndou(projetoId, e));
   }
   revalidatePath("/");
   revalidatePath("/esteira");

@@ -3,6 +3,8 @@ import "dotenv/config";
 import { and, eq } from "drizzle-orm";
 
 import { db, schema } from "../../db";
+import { empresaPrincipal } from "../../db/empresa-principal";
+import { abrirAlertaDoPortal, fecharAlertasDoPortal, recusarListaVazia, solAlto } from "../alertas-do-portal";
 import { donoConhecido } from "../dono";
 import { FoxEssClient } from "./client";
 
@@ -65,7 +67,7 @@ async function main() {
     process.exit(1);
   }
 
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal("foxess");
   if (!empresa) {
     console.error("Nenhuma empresa no banco. Rode `npm run db:seed` primeiro.");
     process.exit(1);
@@ -99,6 +101,7 @@ async function main() {
   const usinasFox = ((respUsinas.result as { data?: UsinaFox[] })?.data ??
     []) as UsinaFox[];
   console.log(`  ${usinasFox.length} usinas no portal`);
+  await recusarListaVazia(conta.id, usinasFox.length, "A FoxESS");
 
   const usinaPorStation = new Map<string, string>();
   /**
@@ -216,26 +219,34 @@ async function main() {
    * fonte já sabe, perguntar é melhor que adivinhar.
    */
   let alertasNovos = 0;
-  const agora = new Date();
+  const naoFechar = new Set<string>();
+  const comDispositivoLido = new Set<string>();
+  const deDia = solAlto();
   for (const d of dispositivos) {
     const usinaId = d.stationID ? usinaPorStation.get(d.stationID) : undefined;
-    if (!usinaId || d.status === undefined || d.status === 1) continue;
+    if (!usinaId || d.status === undefined) continue;
+    comDispositivoLido.add(usinaId);
+    if (d.status === 1) continue;
+    naoFechar.add(usinaId);
+    // Offline cedo ou no fim da tarde é o inversor dormindo, não defeito.
+    if (d.status === 3 && !deDia) continue;
 
-    const resultado = await db
-      .insert(schema.alerta)
-      .values({
-        empresaId: empresa.id,
-        usinaId,
-        tipo: d.status === 3 ? "sem_comunicacao" : "alarme_inversor",
-        severidade: "critico",
-        mensagem: `Inversor ${d.deviceSN} está ${STATUS_ROTULO[d.status] ?? `com status ${d.status}`}, segundo o portal da FoxESS`,
-        codigoFabricante: `foxess-status-${d.status}`,
-        abertoEm: agora,
-      })
-      .onConflictDoNothing()
-      .returning({ id: schema.alerta.id });
-    if (resultado.length) alertasNovos++;
+    const novo = await abrirAlertaDoPortal({
+      empresaId: empresa.id,
+      usinaId,
+      tipo: d.status === 3 ? "sem_comunicacao" : "alarme_inversor",
+      severidade: "critico",
+      codigo: `foxess-status-${d.status}`,
+      mensagem: `Inversor ${d.deviceSN} está ${STATUS_ROTULO[d.status] ?? `com status ${d.status}`}, segundo o portal da FoxESS`,
+    });
+    if (novo) alertasNovos++;
   }
+  // Todos os inversores da usina online: o que estava aberto acabou.
+  await fecharAlertasDoPortal(
+    empresa.id,
+    "foxess-status-",
+    [...comDispositivoLido].filter((id) => !naoFechar.has(id)),
+  );
 
   console.log("Lendo geração...");
   let leiturasGravadas = 0;

@@ -884,9 +884,14 @@ DOMINIO=selebi.exemplo.com.br   # o subdomínio que aponta para a VM
 Restaurar o banco de uma cópia:
 
 ```bash
-gunzip -c backups/selebi-AAAA-MM-DD-HHMM.sql.gz \
-  | docker compose exec -T db psql -U postgres -d bbsolucoes
+bash scripts/restaurar.sh backups/selebi-AAAA-MM-DD-HHMM.sql.gz
 ```
+
+Ele carrega a cópia num banco novo, mostra as contagens ao lado das de agora,
+pede confirmação e só então troca os dois de nome. O banco de antes fica
+guardado. **Nunca jogue a cópia por cima do banco em uso** (`gunzip … | psql`):
+cada tabela dá "já existe" ou chave duplicada, e o que estava estragado fica.
+A cópia que está no Drive é cifrada: abra antes com `npm run backup:abrir`.
 
 ### Travamentos do app Android legíveis (mapeamento do R8)
 
@@ -895,10 +900,11 @@ Sentry com os nomes de verdade, o servidor precisa do `mapping.txt` **da versão
 que foi para a loja**, com o nome do `versionCode`. A cada `.aab` novo:
 
 ```bash
-scp app/build/outputs/mapping/release/mapping.txt bbnet@168.181.28.62:~/BBsolucoes/mapeamentos/6.txt
+scp app/build/outputs/mapping/release/mapping.txt USUARIO@ENDERECO_DA_VM:~/BBsolucoes/mapeamentos/6.txt
 ```
 
-(troque `6` pelo `versionCode` do build). Se a pasta não existir na VM:
+(troque `6` pelo `versionCode` do build, e `USUARIO@ENDERECO_DA_VM` pelo acesso de
+vocês: ele não fica escrito aqui porque este repositório é público). Se a pasta não existir na VM:
 `mkdir -p ~/BBsolucoes/mapeamentos`, e rode `docker compose up -d site` uma vez
 para o container enxergar a pasta. Sem o arquivo da versão, o travamento chega
 com nomes trocados, mas chega. Guarde os `mapping.txt` também fora da VM.

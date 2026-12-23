@@ -1,5 +1,5 @@
 import { and, desc, eq, ilike, isNotNull, or } from "drizzle-orm";
-import { Eye, FilePlus2, FileText, PenLine, Search, Send } from "lucide-react";
+import { Eye, FilePlus2, FileText, Link2, PenLine, Search, Send } from "lucide-react";
 import Link from "next/link";
 
 import { db, schema } from "@/db";
@@ -7,7 +7,9 @@ import { exigirGestaoWeb } from "@/os/acesso";
 import { kwpTexto, moeda } from "@/proposta/calculo";
 
 import { Cabecalho, Cartao, Vazio } from "../_ui";
+import { BotaoDialogo } from "../_ui/dialogo";
 import { endereco, Paginacao, paginar } from "../_ui/paginacao";
+import { trocarLinkDaProposta } from "../esteira/actions";
 import { origemDoSite } from "../origem";
 
 export const dynamic = "force-dynamic";
@@ -242,6 +244,19 @@ export default async function Propostas({
                           <Link href={`/projeto/${p.projetoId}/proposta`} className="link-acao">
                             Refazer
                           </Link>
+                          {/* A chave é o token: trocado o link, a janelinha nasce fechada. */}
+                          <BotaoDialogo
+                            key={p.token}
+                            rotulo="Trocar link"
+                            classe="link-acao"
+                            icone={<Link2 size={16} aria-hidden />}
+                            titulo={`Trocar o link da proposta ${p.numero}`}
+                            descricao={`${p.cliente} · o link atual para de abrir na hora. Use se ele foi parar com quem não devia; depois, envie de novo pelo WhatsApp.`}
+                          >
+                            <form action={trocarLinkDaProposta.bind(null, p.id)} className="ficha-acoes">
+                              <button type="submit">Trocar o link</button>
+                            </form>
+                          </BotaoDialogo>
                         </td>
                       </tr>
                     );

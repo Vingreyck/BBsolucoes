@@ -3,6 +3,7 @@ import "dotenv/config";
 import { and, asc, eq } from "drizzle-orm";
 
 import { db, schema } from "../db";
+import { empresaPrincipal } from "../db/empresa-principal";
 
 /**
  * Semeia "a partir de qual etapa cada documento é exigido".
@@ -195,7 +196,7 @@ const REGRAS: Regra[] = [
 async function main() {
   const forcar = process.argv.includes("--forcar");
 
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal();
   if (!empresa) {
     console.error("Nenhuma empresa no banco. Rode `npm run db:seed` primeiro.");
     process.exit(1);

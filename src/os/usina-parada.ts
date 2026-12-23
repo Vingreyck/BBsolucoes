@@ -11,8 +11,11 @@
  * - **2 dias parados nos últimos 4** → abre OS corretiva, prioridade alta;
  * - ou o alerta de "praticamente sem geração" (a usina que passou o período
  *   inteiro parada e por isso nem tem padrão), que já vale sozinho;
- * - só alerta recente: o histórico antigo não vira uma enxurrada de OS no
- *   primeiro dia em que a regra liga;
+ * - só dia parado recente: o histórico antigo não vira uma enxurrada de OS no
+ *   primeiro dia em que a regra liga. O "praticamente sem geração" não tem data:
+ *   é uma condição que o detector reafirma, ou fecha, a cada rodada;
+ * - OS automática cancelada pelo escritório ("o cliente desligou para reformar")
+ *   fica cancelada: por `DIAS_SEM_REABRIR` dias ninguém abre outra;
  * - usina sem dono não vira OS (não há casa para ir) e usina que já tem OS
  *   aberta ganha os alertas novos ligados a ela, em vez de uma OS repetida.
  */
@@ -28,6 +31,17 @@ export const JANELA_DIAS = 4;
  * é o portal ou a coleta, não as usinas: nenhuma OS é aberta.
  */
 export const FRACAO_MAXIMA_PARADA = 0.2;
+
+/** Cancelou a OS da usina parada: por estes dias o robô não insiste. */
+export const DIAS_SEM_REABRIR = 15;
+
+/**
+ * Parada demais ao mesmo tempo para ser verdade? Num parque pequeno a fração
+ * sozinha travava tudo: com 5 usinas, a segunda parada já passava de 20%.
+ */
+export function pareceFalhaDaColeta(paradas: number, usinas: number): boolean {
+  return paradas > Math.max(2, usinas * FRACAO_MAXIMA_PARADA);
+}
 
 export interface AlertaParada {
   id: string;
@@ -54,7 +68,7 @@ export function usinasParadas(alertas: AlertaParada[], agora = new Date()): Usin
   const desde = agora.getTime() - JANELA_DIAS * 86_400_000;
   const porUsina = new Map<string, AlertaParada[]>();
   for (const a of alertas) {
-    if (a.abertoEm.getTime() < desde) continue;
+    if (!ehSemGeracao(a.mensagem) && a.abertoEm.getTime() < desde) continue;
     const lista = porUsina.get(a.usinaId) ?? [];
     lista.push(a);
     porUsina.set(a.usinaId, lista);

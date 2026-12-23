@@ -3,6 +3,7 @@ import "dotenv/config";
 import { and, eq, isNotNull } from "drizzle-orm";
 
 import { db, schema } from "../db";
+import { empresaPrincipal } from "../db/empresa-principal";
 import {
   accessToken,
   baixarArquivo,
@@ -103,7 +104,7 @@ async function main() {
   console.log("");
 
   console.log("4. Baixando um documento real pelo Selebi...");
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal();
   const documento = empresa
     ? await db.query.documento.findFirst({
         where: and(

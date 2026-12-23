@@ -69,8 +69,11 @@ export async function entrar(dados: FormData): Promise<void> {
    * inteiro sai pelo mesmo IP e não pode ser trancado por uma pessoa distraída.
    */
   const ip = await ipAtual();
-  // A chave do freio não pode crescer com o que o estranho digita.
-  const chaveConta = `login:${identificador.slice(0, 254)}`;
+  // A chave do freio não pode crescer com o que o estranho digita, e o mesmo CPF
+  // conta uma vez só: com e sem ponto (ou com espaço) davam freios separados, e
+  // cada jeito de escrever valia mais oito tentativas.
+  const conta = identificador.includes("@") ? identificador : normalizarCpf(identificador) || identificador;
+  const chaveConta = `login:${conta.slice(0, 254)}`;
   const porConta = consumir(chaveConta, 8, 15 * MINUTO);
   const porIp = consumir(`login-ip:${ip}`, 40, 15 * MINUTO);
   if (!porConta.ok || !porIp.ok) {

@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, gt, lt } from "drizzle-orm";
 
+import { avisarEtapa } from "@/avisos/avisos";
 import { db, schema } from "@/db";
 
 type Transacao = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -32,8 +33,15 @@ export const ETAPA_DA_OS: Record<string, string> = {
  * moveu. Quem move pode ser uma pessoa na tela da esteira ou a conclusão de uma
  * OS; a `observacao` diz qual.
  *
- * Devolve a etapa nova, ou null na ponta da esteira (não há para onde ir, e
- * não é erro).
+ * Quem cuida da etapa nova é avisado aqui, e não em cada lugar que move: todo
+ * jeito de o projeto andar passa por esta função.
+ *
+ * Só move uma etapa por pedido. Dois cliques na seta, ou a seta e a conclusão da
+ * OS no mesmo instante, liam a mesma etapa e o segundo pulava uma: a gravação só
+ * vale se o projeto ainda estiver onde foi lido.
+ *
+ * Devolve a etapa nova, ou null se não moveu: ponta da esteira, ou o projeto já
+ * tinha saído da etapa de onde se pediu. Não é erro.
  */
 export async function moverNaEsteira(opcoes: {
   empresaId: string;
@@ -41,6 +49,10 @@ export async function moverNaEsteira(opcoes: {
   direcao: "avancar" | "voltar";
   usuarioId?: string | null;
   observacao?: string | null;
+  /** A etapa que a pessoa via quando clicou. Se o projeto já saiu dela, nada acontece. */
+  deEtapaId?: string | null;
+  /** Quem mais avisar, além de quem cuida da etapa nova. */
+  avisarTambem?: string[];
   tx?: Transacao;
 }): Promise<{ id: string; nome: string; slug: string } | null> {
   const executor = opcoes.tx ?? db;
@@ -53,6 +65,7 @@ export async function moverNaEsteira(opcoes: {
     with: { etapa: true },
   });
   if (!projeto) return null;
+  if (opcoes.deEtapaId && opcoes.deEtapaId !== projeto.etapaId) return null;
 
   const avancando = opcoes.direcao === "avancar";
   const vizinha = await executor.query.etapa.findFirst({
@@ -70,8 +83,8 @@ export async function moverNaEsteira(opcoes: {
   const agora = new Date();
   const horas = Math.round((agora.getTime() - projeto.etapaDesde.getTime()) / 3_600_000);
 
-  const gravar = async (t: Transacao) => {
-    await t
+  const gravar = async (t: Transacao): Promise<boolean> => {
+    const [mudou] = await t
       .update(schema.projeto)
       .set({
         etapaId: vizinha.id,
@@ -83,22 +96,37 @@ export async function moverNaEsteira(opcoes: {
           : null,
         situacao: vizinha.terminal ? "concluido" : "em_andamento",
       })
-      .where(eq(schema.projeto.id, projeto.id));
+      .where(and(eq(schema.projeto.id, projeto.id), eq(schema.projeto.etapaId, projeto.etapaId)))
+      .returning({ id: schema.projeto.id });
+    if (!mudou) return false;
 
-    await t.insert(schema.projetoEvento).values({
+    const [evento] = await t
+      .insert(schema.projetoEvento)
+      .values({
+        empresaId: projeto.empresaId,
+        projetoId: projeto.id,
+        etapaDeId: projeto.etapaId,
+        etapaParaId: vizinha.id,
+        horasNaEtapaAnterior: horas,
+        usuarioId: opcoes.usuarioId ?? null,
+        observacao: opcoes.observacao ?? null,
+        ocorridoEm: agora,
+      })
+      .returning({ id: schema.projetoEvento.id });
+
+    await avisarEtapa(t, {
       empresaId: projeto.empresaId,
-      projetoId: projeto.id,
-      etapaDeId: projeto.etapaId,
-      etapaParaId: vizinha.id,
-      horasNaEtapaAnterior: horas,
-      usuarioId: opcoes.usuarioId ?? null,
+      projeto,
+      eventoId: evento.id,
+      etapa: vizinha,
+      direcao: opcoes.direcao,
+      quemMoveu: opcoes.usuarioId ?? null,
       observacao: opcoes.observacao ?? null,
-      ocorridoEm: agora,
+      tambem: opcoes.avisarTambem,
     });
+    return true;
   };
 
-  if (opcoes.tx) await gravar(opcoes.tx);
-  else await db.transaction(gravar);
-
-  return { id: vizinha.id, nome: vizinha.nome, slug: vizinha.slug };
+  const moveu = opcoes.tx ? await gravar(opcoes.tx) : await db.transaction(gravar);
+  return moveu ? { id: vizinha.id, nome: vizinha.nome, slug: vizinha.slug } : null;
 }

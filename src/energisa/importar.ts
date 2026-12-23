@@ -25,6 +25,17 @@ export async function registrarLista(
   const crus = lista.filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === "object");
 
   const resumo = await sincronizar(ator.empresaId, crus);
+  /**
+   * A lista veio cheia e nenhuma linha foi entendida: o portal mudou o formato.
+   * Antes isto contava como leitura boa ("0 projetos lidos"), o monitor recebia
+   * o sinal de vida e a esteira ficava parada sem ninguém saber.
+   */
+  if (resumo.reconhecidos === 0) {
+    const erro = `O portal mandou ${lista.length} linhas e nenhuma foi reconhecida: a Energisa deve ter mudado a tela. A última leitura boa continua valendo.`;
+    await gravarEstado(ator.empresaId, { estado: "erro", mensagem: erro });
+    revalidatePath("/energisa");
+    return { ok: false, erro };
+  }
   const partes = [`${resumo.lidos} projetos lidos`];
   if (resumo.novos) partes.push(`${resumo.novos} novos`);
   if (resumo.mudaram) partes.push(`${resumo.mudaram} mudaram de situação`);

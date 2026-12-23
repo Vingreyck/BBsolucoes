@@ -1,19 +1,19 @@
 "use server";
 
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 import { exigirAcessoDocumentos } from "@/auth/permissao";
 import { db, schema } from "@/db";
-import { driveConfigurado, enviarArquivo } from "@/documentos/drive";
-import { limparNome, pastaDoCliente } from "@/documentos/pastas";
+import { semValoresDoBanco } from "@/db/erros";
 import { ehDoCliente, numeroWhatsapp } from "@/documentos/cobranca";
 import { tipoDoDocumento } from "@/documentos/conteudo";
+import { driveConfigurado } from "@/documentos/drive";
 import { filaDeCobranca } from "@/documentos/fila-cobranca";
+import { receberDocumento, TAMANHO_MAXIMO } from "@/documentos/receber";
 import { lerNumeroDoPortal } from "@/energisa/envio";
 import { vincularPendentes } from "@/energisa/sincronizar";
 import { numeroDoProjeto } from "@/energisa/situacoes";
-import { avancarPorDocumentos } from "@/projeto/automatico";
 import { moverNaEsteira } from "@/projeto/esteira";
 
 /**
@@ -28,33 +28,6 @@ import { moverNaEsteira } from "@/projeto/esteira";
  * padrão `TIPO - CLIENTE.pdf`. **Sem comprimir** — decisão explícita do dono, e
  * a certa: comprimir PDF escaneado é degradar um papel que pode virar prova.
  */
-
-/** 60 MB. O maior memorial escaneado do Drive da BB tem 30. */
-const TAMANHO_MAXIMO = 60 * 1024 * 1024;
-
-const ROTULO_ARQUIVO: Record<string, string> = {
-  art: "ART",
-  boleto_art: "BOLETO ART",
-  contrato: "CONTRATO",
-  memorial: "MEMORIAL",
-  procuracao: "PROCURACAO",
-  recibo: "RECIBO",
-  documento_pessoal: "DOCUMENTO",
-  uc_geradora: "UC GERADORA",
-  projeto_eletrico: "PROJETO ELETRICO",
-  simulacao: "SIMULACAO",
-  uc_beneficiaria: "UCS",
-  compensativo: "COMPENSATIVO",
-  nota_fiscal: "NOTA FISCAL",
-  ficha_cadastral: "FICHA",
-  datasheet: "DATASHEET",
-  comprovante: "COMPROVANTE",
-  declaracao: "DECLARACAO",
-  orcamento: "ORCAMENTO",
-  foto_padrao: "PADRAO",
-  protocolo: "PROTOCOLO",
-  outro: "OUTRO",
-};
 
 export interface ResultadoEnvio {
   erro?: string;
@@ -123,81 +96,14 @@ export async function enviarDocumento(
   if (!projeto) return { erro: "Dossiê não encontrado." };
 
   try {
-    // A pasta que o cliente já tem no Drive, ou uma nova sob CLIENTES <ano>.
-    const pastaId = await pastaDoCliente(usuario.empresaId, projeto.cliente);
-
-    // A extensão sai do tipo reconhecido, e não do nome que veio do computador
-    // de quem enviou: `contrato.pdf.html` não vira um `.html` no Drive.
-    const nomeFinal = `${ROTULO_ARQUIVO[tipo] ?? tipo.toUpperCase()} - ${limparNome(
-      projeto.cliente.nome,
-    ).toUpperCase()}${assinado ? " ASSINADO" : ""}${real.extensao}`;
-
-    const enviado = await enviarArquivo({
-      nome: nomeFinal,
-      mimeType: real.mime,
-      pastaId,
-      conteudo,
-    });
-
-    /**
-     * Versão: um a mais que a maior que já existe deste tipo no dossiê.
-     *
-     * Substituir o arquivo antigo seria perder o histórico — e no Drive da BB
-     * "Memorial Descritivo Assinado" e "Memorial Descritivo Assinado V2"
-     * convivem justamente porque alguém precisou do anterior.
-     */
-    const existentes = await db.query.documento.findMany({
-      where: and(
-        eq(schema.documento.projetoId, projeto.id),
-        eq(schema.documento.tipo, tipo),
-      ),
-      columns: { versao: true },
-    });
-    const versao = Math.max(0, ...existentes.map((d) => d.versao)) + 1;
-
-    const [gravado] = await db
-      .insert(schema.documento)
-      .values({
-        empresaId: usuario.empresaId,
-        clienteId: projeto.clienteId,
-        projetoId: projeto.id,
-        tipo,
-        // Contrato sem a marca "Já está assinado" é a via ainda sem assinatura: não
-        // conta como entregue, e a esteira só anda quando a assinada chegar.
-        status: assinado ? "assinado" : tipo === "contrato" ? "aguardando_assinatura" : "indefinido",
-        versao,
-        nomeArquivo: nomeFinal,
-        caminho: "",
-        linkDrive: enviado.webViewLink ?? `https://drive.google.com/file/d/${enviado.id}/view`,
-        pastaExterna: pastaId.slice(0, 80),
-        origem: `CLIENTES ${new Date().getFullYear()}`,
-        tamanhoBytes: arquivo.size,
-        modificadoEm: new Date(),
-        criadoPor: usuario.id,
-      })
-      .returning({ id: schema.documento.id });
-
-    await db.insert(schema.documentoAcesso).values({
+    const { nome, andou } = await receberDocumento({
       empresaId: usuario.empresaId,
-      documentoId: gravado.id,
-      descricao: `${nomeFinal} (${projeto.titulo})`,
+      projeto,
+      tipo,
+      assinado,
+      conteudo,
+      real,
       usuarioId: usuario.id,
-      acao: "enviou",
-    });
-
-    // O contrato assinado marca o dia em que o cliente assinou (a métrica de dias
-    // desde a assinatura parte daqui). Só o primeiro vale: versão nova não zera.
-    if (tipo === "contrato" && assinado) {
-      await db
-        .update(schema.projeto)
-        .set({ contratoAssinadoEm: sql`coalesce(${schema.projeto.contratoAssinadoEm}, now())` })
-        .where(eq(schema.projeto.id, projeto.id));
-    }
-
-    // Com este documento a etapa pode ter ficado completa: a esteira anda sozinha.
-    const andou = await avancarPorDocumentos(usuario.empresaId, projeto.id, usuario.id).catch((e) => {
-      console.error("[documentos] avanço por documentos falhou:", e);
-      return null;
     });
 
     revalidatePath(`/documentos/${projeto.id}`);
@@ -207,9 +113,14 @@ export async function enviarDocumento(
       tipo === "contrato" && !assinado
         ? " Não foi marcado como assinado, então a esteira não andou: envie a via assinada com “Já está assinado”."
         : "";
-    return { ok: `${nomeFinal} enviado.${semAssinatura}${andou ? ` O projeto foi para "${andou}".` : ""}` };
+    return { ok: `${nome} enviado.${semAssinatura}${andou ? ` O projeto foi para "${andou}".` : ""}` };
   } catch (e) {
-    return { erro: e instanceof Error ? e.message : "Falhou ao enviar." };
+    // O motivo do Drive ajuda quem está na tela ("sem espaço", "sem permissão"). O do
+    // banco, não: viria com a consulta e os dados do cliente.
+    if (!(e instanceof Error)) return { erro: "Falhou ao enviar." };
+    const { mensagem } = semValoresDoBanco(e);
+    console.error(`[documentos] envio para o projeto ${projeto.id} falhou:`, mensagem);
+    return { erro: mensagem === e.message ? e.message : "O arquivo subiu, mas não consegui registrar no dossiê. Envie de novo." };
   }
 }
 
@@ -280,7 +191,7 @@ export async function registrarEnvioEnergisa(
 
   const projeto = await db.query.projeto.findFirst({
     where: and(eq(schema.projeto.id, projetoId), eq(schema.projeto.empresaId, usuario.empresaId)),
-    columns: { id: true, situacao: true },
+    columns: { id: true, situacao: true, etapaId: true },
     with: { etapa: { columns: { slug: true } } },
   });
   if (!projeto) return { erro: "Projeto não encontrado." };
@@ -310,6 +221,7 @@ export async function registrarEnvioEnergisa(
         projetoId: projeto.id,
         direcao: "avancar",
         usuarioId: usuario.id,
+        deEtapaId: projeto.etapaId,
         observacao: `Enviado à Energisa pelo portal: projeto ${numero}.`,
       })
     : null;

@@ -4,7 +4,7 @@ import Link from "next/link";
 
 import { exigirAcessoDocumentos } from "@/auth/permissao";
 import { db, schema } from "@/db";
-import { ehDoCliente } from "@/documentos/cobranca";
+import { ehDoCliente, naoConta } from "@/documentos/cobranca";
 
 import { Cabecalho, Cartao, Vazio } from "../_ui";
 import { endereco, paginar, Paginacao } from "../_ui/paginacao";
@@ -110,7 +110,7 @@ export default async function Documentos({
   });
   const tiposDaPessoa = new Map<string, Set<string>>();
   for (const d of doCliente) {
-    if (d.projetoId || d.status === "trabalho") continue;
+    if (d.projetoId || naoConta(d.status)) continue;
     const s = tiposDaPessoa.get(d.clienteId) ?? new Set<string>();
     s.add(d.tipo);
     tiposDaPessoa.set(d.clienteId, s);
@@ -120,9 +120,9 @@ export default async function Documentos({
     const ordemAtual = p.etapa.ordem;
 
     // O que já conta como entregue: qualquer coisa que não seja arquivo de
-    // trabalho, do dossiê ou da pessoa.
+    // trabalho nem tenha voltado para o cliente, do dossiê ou da pessoa.
     const presentes = new Set<string>(
-      p.documentos.filter((d) => d.status !== "trabalho").map((d) => d.tipo),
+      p.documentos.filter((d) => !naoConta(d.status)).map((d) => d.tipo),
     );
     for (const t of tiposDaPessoa.get(p.clienteId) ?? []) presentes.add(t);
 

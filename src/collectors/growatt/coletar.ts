@@ -3,6 +3,8 @@ import "dotenv/config";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import { db, schema } from "../../db";
+import { empresaPrincipal } from "../../db/empresa-principal";
+import { recusarListaVazia } from "../alertas-do-portal";
 import { donoConhecido } from "../dono";
 import {
   ehErroDeFrequencia,
@@ -120,6 +122,27 @@ function diasAtras(n: number): string {
   }).format(d);
 }
 
+/** Usinas falhando em sequência até concluir que o problema é o portal. */
+const FALHAS_SEGUIDAS_MAX = 5;
+
+/** Sem uma leitura sequer há mais que isto, "a Growatt pediu calma" já é problema. */
+const HORAS_SEM_COLETA = 4;
+
+/**
+ * A Growatt pediu calma (10012) e nada foi lido. Uma vez é normal e a rodada
+ * passa; sem coleta há horas, a etapa falha, para o alarme do coletor contar.
+ * Devolve o código de saída.
+ */
+async function nadaColetado(conta: { id: string; ultimaColetaEm: Date | null }): Promise<number> {
+  const horas = conta.ultimaColetaEm ? (Date.now() - conta.ultimaColetaEm.getTime()) / 3_600_000 : Infinity;
+  if (horas < HORAS_SEM_COLETA) return 0;
+  const ha = Number.isFinite(horas) ? `há ${Math.round(horas)} h` : "nunca coletou";
+  const mensagem = `A Growatt está recusando por frequência (10012) e nenhuma usina é lida ${ha}.`;
+  await db.update(schema.contaPortal).set({ ultimoErro: mensagem }).where(eq(schema.contaPortal.id, conta.id));
+  console.error(mensagem);
+  return 1;
+}
+
 async function main() {
   const token = process.env.GROWATT_API_TOKEN;
   if (!token) {
@@ -131,7 +154,7 @@ async function main() {
     process.exit(1);
   }
 
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal("growatt");
   if (!empresa) {
     console.error("Nenhuma empresa no banco. Rode `npm run db:seed` primeiro.");
     process.exit(1);
@@ -202,10 +225,11 @@ async function main() {
           "feita há menos de cinco minutos — pode ter sido o probe ou outra\n" +
           "rodada. Nada foi coletado; tente de novo daqui a pouco.",
       );
-      process.exit(0);
+      process.exit(await nadaColetado(conta));
     }
     throw erro;
   }
+  await recusarListaVazia(conta.id, usinas.length, "A Growatt");
   console.log(`  ${usinas.length} usinas`);
 
   /**
@@ -430,6 +454,8 @@ async function main() {
   let alertas = 0;
   let visitadas = 0;
   let cortadoPorFrequencia = false;
+  let falhasSeguidas = 0;
+  const falharam: string[] = [];
 
   for (const [idExterno, usinaId] of fila.slice(0, lote)) {
     try {
@@ -466,6 +492,7 @@ async function main() {
         leituras++;
       }
       visitadas++;
+      falhasSeguidas = 0;
 
       /**
        * Dispositivos só de quem ainda não tem nenhum cadastrado.
@@ -535,10 +562,31 @@ async function main() {
         cortadoPorFrequencia = true;
         break;
       }
-      throw erro;
+      /**
+       * Uma usina com defeito no portal não pode segurar as outras 142. A fila
+       * começa por quem está há mais tempo sem leitura, então a usina que falha
+       * é sempre a primeira: parar nela travava o parque inteiro, toda rodada.
+       * Várias seguidas já é o portal, e aí insistir só gasta chamada.
+       */
+      falharam.push(`${idExterno}: ${mensagem}`);
+      falhasSeguidas++;
+      if (falhasSeguidas >= FALHAS_SEGUIDAS_MAX) break;
     }
   }
 
+  if (falharam.length) {
+    console.log(`\n${falharam.length} usinas falharam e ficam para a próxima rodada:`);
+    for (const f of falharam.slice(0, 5)) console.log(`  ${f}`);
+  }
+  /**
+   * "Coletado agora" só se alguma usina foi lida. Antes a data era gravada de
+   * qualquer jeito, e a Growatt podia passar dias pedindo calma (10012) com a
+   * tela dizendo "coletando".
+   */
+  if (visitadas === 0 && fila.length > 0) {
+    if (cortadoPorFrequencia) process.exit(await nadaColetado(conta));
+    throw new Error(`nenhuma usina foi lida: ${falharam[0] ?? "sem detalhe"}`);
+  }
   await db
     .update(schema.contaPortal)
     .set({ ultimaColetaEm: new Date(), ultimoErro: null })

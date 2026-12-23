@@ -1,9 +1,9 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 
 import { db, schema } from "@/db";
+import { violouUnico } from "@/db/erros";
 
 import { ErroOs, podeVer, type Ator } from "./acesso";
-import { violouUnico } from "./fluxo";
 
 /**
  * As notas da OS: o recado entre o escritório e quem está em campo.

@@ -3,6 +3,7 @@ import "dotenv/config";
 import { and, eq, inArray, isNull, notInArray, sql } from "drizzle-orm";
 
 import { db, schema } from "../db";
+import { empresaPrincipal } from "./empresa-principal";
 
 /**
  * Remove os projetos e clientes de exemplo que o `db:seed` criou.
@@ -25,7 +26,7 @@ const ASSINATURA = "Dossiê criado pela importação do Drive";
 async function main() {
   const apagar = process.argv.includes("--apagar");
 
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal();
   if (!empresa) {
     console.error("Nenhuma empresa no banco.");
     process.exit(1);

@@ -32,7 +32,13 @@ function pendentes(todas: string[], aplicadas: Set<string>): string[] {
 async function main() {
   const url = process.env.DATABASE_URL;
   if (!url) throw new Error("Falta a DATABASE_URL.");
-  const sql = postgres(url, { max: 1, onnotice: () => undefined });
+  const sql = postgres(url, {
+    max: 1,
+    // "Já existe, pulando" é ruído; o WARNING que a própria migração levanta, não.
+    onnotice: (n) => {
+      if (n.severity === "WARNING") console.warn(`  Atenção: ${n.message}`);
+    },
+  });
 
   try {
     await sql`

@@ -137,6 +137,9 @@ export const alerta = pgTable(
   (t) => [
     index("alerta_empresa_status_idx").on(t.empresaId, t.status),
     index("alerta_usina_idx").on(t.usinaId, t.tipo, t.status),
+    index("alerta_os_idx")
+      .on(t.ordemServicoId)
+      .where(sql`${t.ordemServicoId} is not null`),
     /**
      * O Fault Log do OSS é reexportado com períodos que se sobrepõem, então a
      * mesma falha chega várias vezes. Código do fabricante mais instante é o que

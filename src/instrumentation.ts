@@ -1,6 +1,7 @@
 /**
  * Quando o site sobe: liga a ronda que leva ao Drive os anexos que ficaram no
- * disco (ver `os/deposito-local.ts`).
+ * disco (ver `os/deposito-local.ts`) e a que leva os avisos ao celular
+ * (`avisos/despacho.ts`).
  *
  * O `if` com `NEXT_RUNTIME` em volta do `import` é o jeito que o Next entende
  * para não empacotar código de Node (disco, banco) na versão Edge do arquivo.
@@ -9,6 +10,8 @@ export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const { iniciarEnvioDeAnexos } = await import("./os/anexos");
     iniciarEnvioDeAnexos();
+    const { iniciarDespacho } = await import("./avisos/despacho");
+    iniciarDespacho();
     // Avisa já no começo se o segundo fator está desligado por falta da chave.
     const { mfaAtivo } = await import("./auth/mfa");
     mfaAtivo();
@@ -22,6 +25,9 @@ export async function register() {
  * Roda só no Node (o middleware, no Edge, não alcança o `fetch` do Sentry com o
  * DSN do ambiente) e é o `onRequestError` — o que o Next chama quando uma
  * requisição estoura, em vez de a gente embrulhar cada rota em `try/catch`.
+ *
+ * Erro de banco sai sem os valores da consulta (`semValoresDoBanco`): eles são
+ * CPF, telefone e até o hash da senha de quem estava preenchendo a tela.
  */
 export async function onRequestError(
   erro: unknown,
@@ -30,12 +36,14 @@ export async function onRequestError(
 ) {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
   const { enviarParaSentry } = await import("./sistema/sentry");
+  const { semValoresDoBanco } = await import("./db/erros");
   const e = erro instanceof Error ? erro : new Error(String(erro));
-  console.error(`[erro] ${requisicao.method} ${requisicao.path}:`, e);
+  const { mensagem, pilha } = semValoresDoBanco(e);
+  console.error(`[erro] ${requisicao.method} ${requisicao.path.split("?")[0]}: ${mensagem}\n${pilha ?? ""}`);
   await enviarParaSentry({
-    mensagem: e.message,
+    mensagem,
     tipo: e.name,
-    pilha: e.stack,
+    pilha,
     plataforma: "node",
     // Sem query string nem corpo: podem ter CPF, token ou o código da empresa.
     tags: { rota: contexto.routePath, tipo_rota: contexto.routeType, metodo: requisicao.method },

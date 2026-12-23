@@ -1,4 +1,4 @@
-import { exigirUsuario } from "@/auth/sessao";
+import { exigirGestaoWeb } from "@/os/acesso";
 
 import { Cabecalho } from "../_ui";
 import { salvarPasso1 } from "./actions";
@@ -22,7 +22,7 @@ export default async function CadastroPasso1({
 }: {
   searchParams: Promise<{ erro?: string }>;
 }) {
-  await exigirUsuario();
+  await exigirGestaoWeb();
   const { erro } = await searchParams;
 
   return (

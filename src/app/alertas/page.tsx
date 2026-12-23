@@ -6,6 +6,7 @@ import { exigirUsuario } from "@/auth/sessao";
 import { dataBr, datasIsoNoTexto } from "@/datas";
 import { db } from "@/db";
 import { alerta as alertaTable } from "@/db/schema";
+import { ehGestaoWeb, temOs } from "@/os/acesso";
 
 import { Cabecalho, Vazio } from "../_ui";
 import { endereco, paginar, Paginacao } from "../_ui/paginacao";
@@ -55,6 +56,9 @@ const USINAS_POR_PAGINA = 12;
 
 export default async function Alertas({ searchParams }: { searchParams: Promise<{ sev?: string; pagina?: string }> }) {
   const usuario = await exigirUsuario();
+  // Abrir OS e fechar o alerta são da gestão; reconhecer, de quem atende.
+  const gestao = ehGestaoWeb(usuario.papel);
+  const atende = temOs(usuario.papel);
   const { sev: sevPedida = "", pagina: paginaPedida } = await searchParams;
   const sev = sevPedida in PESO ? sevPedida : "";
 
@@ -206,11 +210,12 @@ export default async function Alertas({ searchParams }: { searchParams: Promise<
                           </span>
                         </div>
                         <div className="oc-acoes">
-                          {osId ? (
+                          {osId && atende && (
                             <Link className="botao secundario" href={`/os/${osId}`}>
                               Ver OS
                             </Link>
-                          ) : (
+                          )}
+                          {!osId && gestao && (
                             <form action={abrirOsDoGrupo}>
                               <Ids lista={lista} />
                               <button type="submit" className="botao">
@@ -218,7 +223,7 @@ export default async function Alertas({ searchParams }: { searchParams: Promise<
                               </button>
                             </form>
                           )}
-                          {!todosReconhecidos && (
+                          {!todosReconhecidos && atende && (
                             <form action={reconhecerAlertas}>
                               <Ids lista={lista} />
                               <button type="submit" className="botao secundario">
@@ -226,12 +231,14 @@ export default async function Alertas({ searchParams }: { searchParams: Promise<
                               </button>
                             </form>
                           )}
-                          <form action={resolverAlertas}>
-                            <Ids lista={lista} />
-                            <button type="submit" className="botao secundario">
-                              Resolver
-                            </button>
-                          </form>
+                          {gestao && (
+                            <form action={resolverAlertas}>
+                              <Ids lista={lista} />
+                              <button type="submit" className="botao secundario">
+                                Resolver
+                              </button>
+                            </form>
+                          )}
                         </div>
                       </li>
                     );

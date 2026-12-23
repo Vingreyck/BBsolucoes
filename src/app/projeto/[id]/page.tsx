@@ -370,13 +370,13 @@ export default async function DetalheProjeto({
             )}
             {ator.gestao && (
             <span className="grupo-botoes">
-              <form action={moverProjeto.bind(null, projeto.id, "voltar")}>
+              <form action={moverProjeto.bind(null, projeto.id, "voltar", projeto.etapaId)}>
                 <button type="submit" className="botao secundario" disabled={primeira} title="Voltar uma etapa">
                   <ArrowLeft size={15} aria-hidden />
                   <span className="sr-only">Voltar uma etapa</span>
                 </button>
               </form>
-              <form action={moverProjeto.bind(null, projeto.id, "avancar")}>
+              <form action={moverProjeto.bind(null, projeto.id, "avancar", projeto.etapaId)}>
                 <button type="submit" className="botao" disabled={ultima}>
                   Avançar etapa <ArrowRight size={15} aria-hidden />
                 </button>

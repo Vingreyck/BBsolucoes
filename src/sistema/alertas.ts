@@ -23,6 +23,8 @@ export interface ResultadoEtapa {
   motivo?: string;
   /** Falhou uma vez, alerta. As outras (coleta de portal) só depois de várias seguidas. */
   critica?: boolean;
+  /** Pulada só porque é noite: volta sozinha de manhã, e o que vinha falhando continua falhando. */
+  pausa?: boolean;
 }
 
 export interface EstadoColetor {
@@ -55,8 +57,16 @@ export function avaliarRodada(
   const falhasSeguidas: Record<string, number> = { ...anteriores };
   const motivos: string[] = [];
   for (const r of resultados) {
-    // Etapa pulada (a noite, sem credencial) não zera nem soma: não tentou.
-    if (r.estado === "pulada") continue;
+    // Etapa pulada (a noite, sem credencial) não zera nem soma: não tentou. Mas
+    // a que vinha quebrada e só parou por causa da noite continua no aviso: sem
+    // isto o monitor dizia "recuperou" todo dia às 20h, com o portal quebrado.
+    if (r.estado === "pulada") {
+      const vezes = falhasSeguidas[r.nome] ?? 0;
+      if (r.pausa && vezes >= SEGUIDAS_PARA_ALERTAR) {
+        motivos.push(`${r.nome} falhou ${vezes} rodadas seguidas (pausada até o amanhecer)`);
+      }
+      continue;
+    }
     if (r.estado === "ok") {
       falhasSeguidas[r.nome] = 0;
       continue;

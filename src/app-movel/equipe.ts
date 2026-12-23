@@ -2,7 +2,9 @@ import { and, asc, eq, isNotNull, isNull, ne } from "drizzle-orm";
 
 import { formatarCpf, ocultarCpf } from "@/auth/cpf";
 import { gerarHash, gerarSenhaProvisoria } from "@/auth/senha";
+import { chaveDoAcesso } from "@/auth/cadastro";
 import type { UsuarioApp } from "@/auth/sessao-app";
+import { assuntoResolvido } from "@/avisos/avisos";
 import { db } from "@/db";
 import { sessao as sessaoTable, usuario as usuarioTable } from "@/db/schema";
 
@@ -103,6 +105,7 @@ export async function aprovarCadastro(
     .update(usuarioTable)
     .set({ ativo: true, papel, aprovadoEm: new Date(), aprovadoPorId: adm.id })
     .where(eq(usuarioTable.id, id));
+  await assuntoResolvido(db, adm.empresaId, chaveDoAcesso(id));
   return { ok: true };
 }
 
@@ -125,6 +128,7 @@ export async function recusarCadastro(adm: UsuarioApp, id: string): Promise<Resu
     )
     .returning({ id: usuarioTable.id });
   if (!apagados.length) return negar(404, "nao_encontrado", "Cadastro não encontrado.");
+  await assuntoResolvido(db, adm.empresaId, chaveDoAcesso(id));
   return { ok: true };
 }
 

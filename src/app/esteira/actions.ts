@@ -2,7 +2,7 @@
 
 import { randomBytes } from "node:crypto";
 
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
@@ -59,6 +59,7 @@ export async function aprovarProposta(projetoId: string, origem: Origem): Promis
     direcao: "avancar",
     usuarioId: ator.id,
     observacao: "Proposta comercial aprovada pelo cliente.",
+    deEtapaId: projeto.etapaId,
   });
 
   revalidatePath("/");
@@ -199,6 +200,7 @@ export async function gerarOsInstalacao(projetoId: string, form: FormData): Prom
       direcao: "avancar",
       usuarioId: ator.id,
       observacao: `${numeroOs(os.numero)} de instalação agendada para ${formatarRelogio(agendadaPara)}: projeto aprovado pela Energisa.`,
+      deEtapaId: projeto.etapaId,
     });
     andou = Boolean(nova);
   }
@@ -222,7 +224,8 @@ export async function gerarOsInstalacao(projetoId: string, form: FormData): Prom
  * diz qual — o PDF nunca sai com campo em branco para o cliente assinar.
  *
  * Gerar de novo (depois de corrigir um dado) cria outro contrato com outro
- * link; vale o último.
+ * link, e os links dos anteriores param de abrir: vale o último, e o cliente não
+ * assina por engano a versão com o dado errado que ficou na conversa.
  */
 export async function gerarContrato(projetoId: string, origem: Origem, form: FormData): Promise<void> {
   const ator = await exigirGestaoWeb();
@@ -271,13 +274,20 @@ export async function gerarContrato(projetoId: string, origem: Origem, form: For
   // As garantias são as mesmas da proposta que o cliente recebeu.
   entrada.garantias = lerPremissas(empresa.propostaConfig)?.garantias ?? null;
 
-  await db.insert(schema.contrato).values({
-    empresaId: ator.empresaId,
-    projetoId: projeto.id,
-    token: randomBytes(24).toString("base64url"),
-    dados: montarContrato(entrada),
-    representanteId: representante!.id,
-    criadoPorId: ator.id,
+  await db.transaction(async (tx) => {
+    // Duas uuid sem traço: 64 caracteres aleatórios que ninguém recebeu.
+    await tx
+      .update(schema.contrato)
+      .set({ token: sql`replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '')` })
+      .where(and(eq(schema.contrato.projetoId, projeto.id), eq(schema.contrato.empresaId, ator.empresaId)));
+    await tx.insert(schema.contrato).values({
+      empresaId: ator.empresaId,
+      projetoId: projeto.id,
+      token: randomBytes(24).toString("base64url"),
+      dados: montarContrato(entrada),
+      representanteId: representante!.id,
+      criadoPorId: ator.id,
+    });
   });
 
   revalidatePath("/esteira");
@@ -295,6 +305,27 @@ export async function marcarPropostaEnviada(propostaId: string): Promise<void> {
     .update(schema.proposta)
     .set({ enviadoEm: new Date() })
     .where(and(eq(schema.proposta.id, propostaId), eq(schema.proposta.empresaId, ator.empresaId)));
+  revalidatePath("/esteira");
+}
+
+/**
+ * Troca a chave do link da proposta: o antigo para de abrir na hora. Para quando
+ * ele foi parar com quem não devia, ou quando o preço combinado não vale mais.
+ * O envio e as aberturas recomeçam do zero, porque eram do link antigo.
+ */
+export async function trocarLinkDaProposta(propostaId: string): Promise<void> {
+  const ator = await exigirGestaoWeb();
+  await db
+    .update(schema.proposta)
+    .set({
+      token: randomBytes(24).toString("base64url"),
+      enviadoEm: null,
+      visualizacoes: 0,
+      primeiraVisualizacaoEm: null,
+      ultimaVisualizacaoEm: null,
+    })
+    .where(and(eq(schema.proposta.id, propostaId), eq(schema.proposta.empresaId, ator.empresaId)));
+  revalidatePath("/propostas");
   revalidatePath("/esteira");
 }
 

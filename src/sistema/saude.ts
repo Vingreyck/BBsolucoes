@@ -21,6 +21,8 @@ export const LIMITES = {
   /** Uma cópia por dia; 36 h dá folga para a rodada da manhã atrasar. */
   backupMs: 36 * HORA,
   discoPorcento: 85,
+  /** Um portal com usina ativa sem coletar há mais de um dia: a noite sozinha nunca chega nisso. */
+  portalMs: 24 * HORA,
 };
 
 function idade(ms: number): string {
@@ -41,6 +43,28 @@ export function verificarColetor(
     return { nome: "coletor", ok: false, detalhe: estado.motivos.join("; ") || "a última rodada pediu atenção" };
   }
   return { nome: "coletor", ok: true, detalhe: `última rodada há ${idade(parado)}` };
+}
+
+/**
+ * As contas de portal que têm usina ativa e pararam de coletar. O coletor pode
+ * estar rodando de hora em hora e mesmo assim uma conta estar parada: senha
+ * trocada no portal, API recusando, credencial que saiu do `.env`.
+ */
+export function verificarPortais(
+  contas: { apelido: string; ultimaColetaEm: Date | null }[],
+  agora = Date.now(),
+): Verificacao {
+  const nome = "coleta dos portais";
+  if (!contas.length) return { nome, ok: true, detalhe: "nenhuma conta com usina ativa" };
+  const paradas = contas.filter((c) => !c.ultimaColetaEm || agora - c.ultimaColetaEm.getTime() > LIMITES.portalMs);
+  if (!paradas.length) return { nome, ok: true, detalhe: `${contas.length} em dia` };
+  return {
+    nome,
+    ok: false,
+    detalhe: paradas
+      .map((c) => `${c.apelido} ${c.ultimaColetaEm ? `sem coletar há ${idade(agora - c.ultimaColetaEm.getTime())}` : "nunca coletou"}`)
+      .join("; "),
+  };
 }
 
 export function verificarBackupLocal(maisNovaMs: number | null, agora = Date.now()): Verificacao {

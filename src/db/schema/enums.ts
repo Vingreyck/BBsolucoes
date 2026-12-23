@@ -190,6 +190,8 @@ export const statusDocumento = pgEnum("status_documento", [
   "trabalho",
   "aguardando_assinatura",
   "assinado",
+  // Voltou para o cliente (foto ruim, falta página): fica na pasta, mas não conta.
+  "devolvido",
 ]);
 
 /** O que se pode fazer com um documento — o vocabulário da trilha de auditoria. */
@@ -198,6 +200,7 @@ export const acaoDocumento = pgEnum("acao_documento", [
   "baixou",
   "enviou",
   "removeu",
+  "devolveu",
 ]);
 
 /** Entidades que aceitam comentário. Discussão presa ao objeto, não a um grupo. */

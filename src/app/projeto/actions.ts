@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 
 import { cpfValido, normalizarCpf } from "@/auth/cpf";
 import { exigirUsuario } from "@/auth/sessao";
-import { exigirGestaoWeb } from "@/os/acesso";
+import { exigirAtorWeb, exigirGestaoWeb } from "@/os/acesso";
 import { db } from "@/db";
 import { sincronizarDatasheets } from "@/projeto/datasheets";
 import { OPCOES_DE_TELHADO } from "@/projeto/da-vistoria";
@@ -367,7 +367,7 @@ export async function salvarVistoria(
   projetoId: string,
   dados: FormData,
 ): Promise<void> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirAtorWeb();
   const data = texto(dados, "vistoriaEm");
   await db
     .update(projetoTable)
@@ -550,12 +550,12 @@ export async function anotarSerial(
   redirect(`/projeto/${projetoId}?serial=ok`);
 }
 
-/** Remove um serial anotado por engano. */
+/** Remove um serial anotado por engano. Quem conta a loja anota, mas não tira. */
 export async function removerSerial(
   projetoId: string,
   serialId: string,
 ): Promise<void> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirAtorWeb();
   await db
     .delete(serialInstalado)
     .where(

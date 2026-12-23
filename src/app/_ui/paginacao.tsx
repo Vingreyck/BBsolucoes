@@ -26,21 +26,23 @@ export interface Pagina<T> {
   ate: number;
 }
 
-/** Corta a lista na página pedida. Página fora do alcance cai na mais próxima que existe. */
-export function paginar<T>(itens: T[], pedida: string | number | undefined, porPagina = POR_PAGINA): Pagina<T> {
-  const total = itens.length;
+/**
+ * As contas da página quando é o banco que corta a lista. Página fora do alcance
+ * cai na mais próxima que existe.
+ */
+export function paginaDe(total: number, pedida: string | number | undefined, porPagina = POR_PAGINA): Omit<Pagina<unknown>, "itens"> {
   const paginas = Math.max(1, Math.ceil(total / porPagina));
   const n = Number.parseInt(String(pedida ?? ""), 10);
   const pagina = Math.min(Math.max(1, Number.isFinite(n) ? n : 1), paginas);
   const inicio = (pagina - 1) * porPagina;
-  return {
-    itens: itens.slice(inicio, inicio + porPagina),
-    pagina,
-    paginas,
-    total,
-    de: total ? inicio + 1 : 0,
-    ate: Math.min(total, inicio + porPagina),
-  };
+  return { pagina, paginas, total, de: total ? inicio + 1 : 0, ate: Math.min(total, inicio + porPagina) };
+}
+
+/** Corta a lista na página pedida. */
+export function paginar<T>(itens: T[], pedida: string | number | undefined, porPagina = POR_PAGINA): Pagina<T> {
+  const p = paginaDe(itens.length, pedida, porPagina);
+  const inicio = (p.pagina - 1) * porPagina;
+  return { itens: itens.slice(inicio, inicio + porPagina), ...p };
 }
 
 /**

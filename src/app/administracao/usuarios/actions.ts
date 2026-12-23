@@ -4,9 +4,11 @@ import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { chaveDoAcesso } from "@/auth/cadastro";
 import { redefinirMfa } from "@/auth/mfa";
 import { gerarHash, gerarSenhaProvisoria } from "@/auth/senha";
 import { exigirUsuario } from "@/auth/sessao";
+import { assuntoResolvido } from "@/avisos/avisos";
 import { db, schema } from "@/db";
 import { registrarSeguranca } from "@/sistema/seguranca";
 
@@ -110,6 +112,8 @@ export async function alternarAtivo(usuarioId: string): Promise<void> {
     .set({ ativo: !alvo.ativo, ...aprovacao })
     .where(eq(schema.usuario.id, usuarioId));
 
+  if (!alvo.aprovadoEm) await assuntoResolvido(db, adm.empresaId, chaveDoAcesso(alvo.id));
+
   // Desativar derruba a sessão na hora, sem esperar o cookie vencer.
   if (alvo.ativo) {
     await db.delete(schema.sessao).where(eq(schema.sessao.usuarioId, usuarioId));
@@ -167,6 +171,7 @@ export async function aprovarPedido(dados: FormData): Promise<void> {
         isNull(schema.usuario.aprovadoEm),
       ),
     );
+  await assuntoResolvido(db, adm.empresaId, chaveDoAcesso(usuarioId));
 
   revalidatePath("/administracao/usuarios");
   revalidatePath("/", "layout");
@@ -192,6 +197,7 @@ export async function recusarPedido(dados: FormData): Promise<void> {
         isNull(schema.usuario.aprovadoEm),
       ),
     );
+  await assuntoResolvido(db, adm.empresaId, chaveDoAcesso(usuarioId));
 
   revalidatePath("/administracao/usuarios");
   revalidatePath("/", "layout");

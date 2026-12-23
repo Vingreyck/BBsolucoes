@@ -2,6 +2,7 @@ import { eq, sql } from "drizzle-orm";
 
 import { ipDe } from "@/app-movel/http";
 import { consumir, MINUTO } from "@/app-movel/limitador";
+import { avisarPessoas } from "@/avisos/avisos";
 import { db, schema } from "@/db";
 import type { DadosProposta } from "@/proposta/proposta";
 import { nomeDaProposta } from "@/proposta/proposta";
@@ -16,7 +17,8 @@ import { gerarPropostaPdf } from "@/proposta/proposta-pdf";
  *
  * Conta quantas vezes o cliente abriu (o "visualizou" do Solarz Chat): não
  * contam a prévia que o WhatsApp monta ao mandar o link (robô) nem o botão
- * "Ver a proposta" da equipe, que chega com `?v=equipe`.
+ * "Ver a proposta" da equipe, que chega com `?v=equipe`. Na primeira vez, quem
+ * montou a proposta é avisado: é a melhor hora de ligar para o cliente.
  */
 const ROBO = /whatsapp|facebookexternalhit|telegrambot|slackbot|bot|crawler|spider|preview/i;
 export async function GET(req: Request, { params }: { params: Promise<{ token: string }> }) {
@@ -30,9 +32,22 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
   const { token } = await params;
   const [achado] = /^[\w-]{20,64}$/.test(token)
     ? await db
-        .select({ id: schema.proposta.id, dados: schema.proposta.dados, logo: schema.empresa.logo, capa: schema.empresa.propostaCapa })
+        .select({
+          id: schema.proposta.id,
+          dados: schema.proposta.dados,
+          logo: schema.empresa.logo,
+          capa: schema.empresa.propostaCapa,
+          empresaId: schema.proposta.empresaId,
+          projetoId: schema.proposta.projetoId,
+          jaAberta: schema.proposta.primeiraVisualizacaoEm,
+          criadoPorId: schema.proposta.criadoPorId,
+          responsavelId: schema.projeto.responsavelId,
+          cliente: schema.cliente.nome,
+        })
         .from(schema.proposta)
         .innerJoin(schema.empresa, eq(schema.empresa.id, schema.proposta.empresaId))
+        .innerJoin(schema.projeto, eq(schema.projeto.id, schema.proposta.projetoId))
+        .innerJoin(schema.cliente, eq(schema.cliente.id, schema.projeto.clienteId))
         .where(eq(schema.proposta.token, token))
         .limit(1)
     : [];
@@ -52,6 +67,24 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
         ultimaVisualizacaoEm: new Date(),
       })
       .where(eq(schema.proposta.id, achado.id));
+    if (!achado.jaAberta) {
+      await avisarPessoas(
+        db,
+        achado.empresaId,
+        [achado.criadoPorId, achado.responsavelId],
+        {
+          tipo: "proposta",
+          titulo: `${achado.cliente} abriu a proposta`,
+          texto: "É uma boa hora para ligar e tirar as dúvidas.",
+          link: `/projeto/${achado.projetoId}`,
+          projetoId: achado.projetoId,
+          chave: `proposta-aberta:${achado.id}`,
+          celular: true,
+        },
+        // Trocado o link, a primeira abertura do novo avisa outra vez.
+        { repetido: "atualizar" },
+      );
+    }
   }
   const dados = achado.dados as DadosProposta;
   const pdf = await gerarPropostaPdf(dados, { logo: achado.logo, capa: achado.capa });

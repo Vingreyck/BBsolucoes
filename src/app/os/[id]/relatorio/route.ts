@@ -1,15 +1,14 @@
-import { usuarioAtual } from "@/auth/sessao";
-import { atorDaWeb, ErroOs } from "@/os/acesso";
+import { atorDaWebOuNulo, ErroOs } from "@/os/acesso";
 import { carregarOs } from "@/os/consultas";
 import { gerarRelatorio, nomeDoRelatorio } from "@/os/relatorio";
 
 /** O relatório da OS em PDF, para a equipe. Gerado na hora, nunca guardado. */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const usuario = await usuarioAtual();
-  if (!usuario) return Response.redirect(new URL("/login", _req.url), 303);
+  const ator = await atorDaWebOuNulo();
+  if (!ator) return Response.redirect(new URL("/login", _req.url), 303);
   const { id } = await params;
   try {
-    const os = await carregarOs(atorDaWeb(usuario), id);
+    const os = await carregarOs(ator, id);
     const pdf = await gerarRelatorio(os);
     return new Response(new Uint8Array(pdf), {
       headers: {

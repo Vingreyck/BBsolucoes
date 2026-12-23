@@ -3,7 +3,9 @@ import { and, eq } from "drizzle-orm";
 import { cpfValido, normalizarCpf } from "@/auth/cpf";
 import { problemaNaSenha } from "@/auth/politica-senha";
 import { gerarHash } from "@/auth/senha";
+import { avisarFuncoes } from "@/avisos/avisos";
 import { db } from "@/db";
+import { violouUnico } from "@/db/erros";
 import { usuario as usuarioTable } from "@/db/schema";
 import { empresaPeloCodigo } from "@/empresa/codigo-acesso";
 
@@ -36,6 +38,9 @@ export function capitalizarNome(nome: string): string {
     )
     .join(" ");
 }
+
+/** O aviso do pedido fecha para todos os administradores quando um deles resolve. */
+export const chaveDoAcesso = (usuarioId: string) => `acesso:${usuarioId}`;
 
 export const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
@@ -127,25 +132,38 @@ export async function solicitarCadastro(pedido: PedidoCadastro): Promise<Resulta
     }
   }
 
+  let novo: { id: string; nome: string };
   try {
-    await db.insert(usuarioTable).values({
-      empresaId: empresa.id,
-      nome: capitalizarNome(nome),
-      cpf,
-      email: email || null,
-      senhaHash: await gerarHash(senha),
-      // Provisório: quem decide é o administrador, na aprovação.
-      papel: "tecnico",
-      ativo: false,
-      aprovadoEm: null,
-    });
+    [novo] = await db
+      .insert(usuarioTable)
+      .values({
+        empresaId: empresa.id,
+        nome: capitalizarNome(nome),
+        cpf,
+        email: email || null,
+        senhaHash: await gerarHash(senha),
+        // Provisório: quem decide é o administrador, na aprovação.
+        papel: "tecnico",
+        ativo: false,
+        aprovadoEm: null,
+      })
+      .returning({ id: usuarioTable.id, nome: usuarioTable.nome });
   } catch (erro) {
     // Dois cadastros do mesmo CPF ao mesmo tempo: o índice único barra o segundo.
-    if (erro instanceof Error && /usuario_cpf_uq|usuario_email_uq/.test(erro.message)) {
+    if (violouUnico(erro)) {
       return { ok: false, status: 409, codigo: "cpf_cadastrado", mensagem: "Esse CPF acabou de ser cadastrado." };
     }
     throw erro;
   }
+
+  await avisarFuncoes(db, empresa.id, ["adm"], {
+    tipo: "acesso",
+    titulo: `${novo.nome} pediu acesso`,
+    texto: "Confira se é da equipe, escolha a função e libere.",
+    link: "/administracao/usuarios",
+    chave: chaveDoAcesso(novo.id),
+    celular: true,
+  });
 
   return { ok: true, empresa: { nome: empresa.nome } };
 }

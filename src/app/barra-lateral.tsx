@@ -30,6 +30,7 @@ import {
   X,
   type LucideIcon,
   SlidersHorizontal,
+  TrendingUp,
 } from "lucide-react";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -71,7 +72,8 @@ export type IconeMenu =
   | "equipamentos"
   | "estoque"
   | "entradas"
-  | "movimentos";
+  | "movimentos"
+  | "analise";
 
 const ICONES: Record<IconeMenu, LucideIcon> = {
   inicio: House,
@@ -97,6 +99,7 @@ const ICONES: Record<IconeMenu, LucideIcon> = {
   estoque: Package,
   entradas: PackagePlus,
   movimentos: ArrowLeftRight,
+  analise: TrendingUp,
 };
 
 export interface ItemMenu {

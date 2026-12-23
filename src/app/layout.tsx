@@ -5,6 +5,7 @@ import { headers } from "next/headers";
 
 import { podeVerDocumentos } from "@/auth/permissao";
 import { usuarioAtual } from "@/auth/sessao";
+import { contarNaoLidos } from "@/avisos/avisos";
 import { db, schema } from "@/db";
 import { podeVerEstoque } from "@/estoque/estoque";
 import { contarPendenciasDeUsina } from "@/geracao/pendencias-de-usina";
@@ -97,15 +98,16 @@ export default async function RootLayout({
   }
 
   const temEstoque = podeVerEstoque(usuario.papel);
-  const [temDocumentos, alertas, pedidos, semDono, paraConferir] = await Promise.all([
+  const gestao = ehGestaoWeb(usuario.papel);
+  const [temDocumentos, alertas, pedidos, semDono, paraConferir, avisosPorLer] = await Promise.all([
     podeVerDocumentos(usuario.empresaId, usuario.papel),
     alertasAbertos(usuario.empresaId),
     usuario.papel === "adm" ? pedidosPendentes(usuario.empresaId) : Promise.resolve(0),
     // Usinas sem dono e instalações que ainda não apareceram no portal: o número ao lado de "Sem dono".
-    contarPendenciasDeUsina(usuario.empresaId),
+    gestao ? contarPendenciasDeUsina(usuario.empresaId) : Promise.resolve(0),
     temEstoque ? entradasParaConferir(usuario.empresaId) : Promise.resolve(0),
+    contarNaoLidos(usuario.id),
   ]);
-  const gestao = ehGestaoWeb(usuario.papel);
   const temOs = usuario.papel !== "estoque";
 
   // Esconder o link é cortesia; quem barra é a própria página.
@@ -145,6 +147,8 @@ export default async function RootLayout({
               { href: "/estoque", rotulo: "Saldo", icone: "estoque" as const },
               { href: "/estoque/entradas", rotulo: "Entradas", icone: "entradas" as const, contador: paraConferir },
               { href: "/estoque/movimentos", rotulo: "Movimentos", icone: "movimentos" as const },
+              { href: "/estoque/relatorio", rotulo: "Relatório de saldo", icone: "relatorios" as const },
+              { href: "/estoque/analise", rotulo: "Consumo e compras", icone: "analise" as const },
             ],
           },
         ]
@@ -154,10 +158,14 @@ export default async function RootLayout({
       itens: [
         { href: "/usinas", rotulo: "Usinas", icone: "usinas" },
         { href: "/alertas", rotulo: "Alertas", icone: "alertas", contador: alertas },
-        { href: "/usinas/sem-dono", rotulo: "Sem dono", icone: "semDono", contador: semDono },
+        ...(gestao ? [{ href: "/usinas/sem-dono", rotulo: "Sem dono", icone: "semDono" as const, contador: semDono }] : []),
         { href: "/coleta", rotulo: "Coleta", icone: "coleta" },
-        ...(gestao ? [{ href: "/relatorios", rotulo: "Relatórios do mês", icone: "relatorios" as const }] : []),
-        { href: "/cadastro", rotulo: "Nova usina", icone: "novaUsina" },
+        ...(gestao
+          ? [
+              { href: "/relatorios", rotulo: "Relatórios do mês", icone: "relatorios" as const },
+              { href: "/cadastro", rotulo: "Nova usina", icone: "novaUsina" as const },
+            ]
+          : []),
       ],
     },
     ...(usuario.papel === "adm"
@@ -198,7 +206,7 @@ export default async function RootLayout({
             usuario={{ nome: usuario.nome, papel: PAPEL_ROTULO[usuario.papel] ?? usuario.papel }}
           />
           <div className="conteudo">
-            <BarraSuperior podeCriarOs={gestao} podeCriarProjeto={gestao} />
+            <BarraSuperior podeCriarOs={gestao} podeCriarProjeto={gestao} avisosPorLer={avisosPorLer} />
             {children}
           </div>
         </div>

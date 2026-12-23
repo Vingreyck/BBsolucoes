@@ -1,6 +1,7 @@
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
+import { violouUnico } from "@/db/erros";
 import { ErroOs, podeExecutar, type Ator } from "@/os/acesso";
 import { numeroOs } from "@/os/tipos";
 
@@ -22,16 +23,6 @@ import { arredondar, diferencaDaBaixa, quantidadeValida } from "./regras";
 type Transacao = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export const OBSERVACAO_MAXIMO = 500;
-
-function violouUnico(erro: unknown, indice: string): boolean {
-  let atual: unknown = erro;
-  for (let i = 0; i < 4 && atual; i++) {
-    const e = atual as { code?: string; constraint_name?: string; message?: string; cause?: unknown };
-    if (e.code === "23505" && (e.constraint_name === indice || e.message?.includes(indice))) return true;
-    atual = e.cause;
-  }
-  return false;
-}
 
 interface OsParaBaixa {
   id: string;
@@ -189,6 +180,19 @@ async function porIdCliente(empresaId: string, idCliente: string) {
   });
 }
 
+/**
+ * O material pelo id do servidor ou pelo `idCliente` do celular.
+ *
+ * O registro que o servidor gravou mas cuja resposta se perdeu no caminho só
+ * existe no aparelho com o id que ele mesmo gerou. Sem aceitar esse id, corrigir
+ * ou tirar o item dava "não encontrado", e o material ficava descontado em dobro.
+ */
+const daOs = (osId: string, materialId: string) =>
+  and(
+    eq(schema.osMaterial.ordemServicoId, osId),
+    or(eq(schema.osMaterial.id, materialId), eq(schema.osMaterial.idCliente, materialId)),
+  );
+
 /** Corrige a quantidade (ou a observação) de um material já registrado. */
 export async function corrigirMaterial(
   ator: Ator,
@@ -208,7 +212,7 @@ export async function corrigirMaterial(
     const feito = await tx
       .update(schema.osMaterial)
       .set(campos)
-      .where(and(eq(schema.osMaterial.id, materialId), eq(schema.osMaterial.ordemServicoId, os.id)))
+      .where(daOs(os.id, materialId))
       .returning({ id: schema.osMaterial.id });
     if (!feito.length) throw new ErroOs("nao_encontrado", "Esse material não está nesta OS.", 404);
     await sincronizarBaixa(tx, os, ator);
@@ -216,15 +220,20 @@ export async function corrigirMaterial(
   });
 }
 
-/** Tira o material da OS: o que tinha saído volta para o estoque. */
+/**
+ * Tira o material da OS: o que tinha saído volta para o estoque.
+ *
+ * Tirar o que já não está lá não é erro: é o reenvio do celular, ou outra pessoa
+ * que tirou antes. O resultado pedido já vale, e a recusa travaria a fila do app.
+ */
 export async function removerMaterial(ator: Ator, osId: string, materialId: string): Promise<void> {
   await db.transaction(async (tx) => {
     const os = await osParaMaterial(tx, ator, osId);
     const feito = await tx
       .delete(schema.osMaterial)
-      .where(and(eq(schema.osMaterial.id, materialId), eq(schema.osMaterial.ordemServicoId, os.id)))
+      .where(daOs(os.id, materialId))
       .returning({ id: schema.osMaterial.id });
-    if (!feito.length) throw new ErroOs("nao_encontrado", "Esse material não está nesta OS.", 404);
+    if (!feito.length) return;
     await sincronizarBaixa(tx, os, ator);
     await tocarOs(tx, os.id);
   });
@@ -262,27 +271,54 @@ export function serializarMaterial(m: MaterialDaOs) {
 
 /**
  * "Usar o previsto": registra como usado cada item previsto da OS (o kit) que
- * ainda não foi registrado. Linha prevista sem item do estoque fica de fora —
- * quem registra escolhe o item à mão. Devolve quantos entraram.
+ * ainda não foi registrado. Linha prevista sem item do estoque (ou com item
+ * desativado) fica de fora — quem registra escolhe o item à mão. Devolve quantos
+ * entraram.
+ *
+ * Tudo numa transação só, com a OS travada antes de ler: dois toques no botão, ou
+ * o escritório e o técnico ao mesmo tempo, não descontam o kit duas vezes.
  */
 export async function usarPrevisto(ator: Ator, osId: string): Promise<{ registrados: number; semItem: number }> {
-  const [previstos, usados] = await Promise.all([
-    db.query.osMaterialPrevisto.findMany({
-      where: and(eq(schema.osMaterialPrevisto.ordemServicoId, osId), eq(schema.osMaterialPrevisto.empresaId, ator.empresaId)),
-      orderBy: asc(schema.osMaterialPrevisto.ordem),
-    }),
-    db.query.osMaterial.findMany({
-      where: and(eq(schema.osMaterial.ordemServicoId, osId), eq(schema.osMaterial.empresaId, ator.empresaId)),
-      columns: { itemId: true },
-    }),
-  ]);
-  const ja = new Set(usados.map((u) => u.itemId));
-  let registrados = 0;
-  for (const p of previstos) {
-    if (!p.itemId || ja.has(p.itemId)) continue;
-    await registrarMaterial(ator, osId, { itemId: p.itemId, quantidade: Number(p.quantidade), observacao: "Previsto no kit" });
-    ja.add(p.itemId);
-    registrados++;
-  }
-  return { registrados, semItem: previstos.filter((p) => !p.itemId).length };
+  return db.transaction(async (tx) => {
+    const os = await osParaMaterial(tx, ator, osId);
+    const previstos = await tx
+      .select({
+        itemId: schema.osMaterialPrevisto.itemId,
+        quantidade: schema.osMaterialPrevisto.quantidade,
+        ativo: schema.itemEstoque.ativo,
+      })
+      .from(schema.osMaterialPrevisto)
+      .leftJoin(schema.itemEstoque, eq(schema.itemEstoque.id, schema.osMaterialPrevisto.itemId))
+      .where(and(eq(schema.osMaterialPrevisto.ordemServicoId, os.id), eq(schema.osMaterialPrevisto.empresaId, ator.empresaId)))
+      .orderBy(asc(schema.osMaterialPrevisto.ordem));
+    const usados = await tx
+      .select({ itemId: schema.osMaterial.itemId })
+      .from(schema.osMaterial)
+      .where(eq(schema.osMaterial.ordemServicoId, os.id));
+    const ja = new Set(usados.map((u) => u.itemId));
+
+    // O mesmo item em duas linhas do kit soma: 10 painéis num telhado, 5 no outro.
+    const porItem = new Map<string, number>();
+    let semItem = 0;
+    for (const p of previstos) {
+      if (!p.itemId || !p.ativo) semItem++;
+      else if (!ja.has(p.itemId)) porItem.set(p.itemId, arredondar((porItem.get(p.itemId) ?? 0) + Number(p.quantidade)));
+    }
+    const entram = [...porItem].filter(([, quantidade]) => quantidadeValida(quantidade) !== null);
+    if (!entram.length) return { registrados: 0, semItem };
+
+    await tx.insert(schema.osMaterial).values(
+      entram.map(([itemId, quantidade]) => ({
+        empresaId: ator.empresaId,
+        ordemServicoId: os.id,
+        itemId,
+        quantidade: String(quantidade),
+        observacao: "Previsto no kit",
+        registradoPor: ator.origem === "sistema" ? null : ator.id,
+      })),
+    );
+    await sincronizarBaixa(tx, os, ator);
+    await tocarOs(tx, os.id);
+    return { registrados: entram.length, semItem };
+  });
 }

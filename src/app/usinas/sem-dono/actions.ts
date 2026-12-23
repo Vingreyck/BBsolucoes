@@ -1,10 +1,10 @@
 "use server";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
-import { exigirUsuario } from "@/auth/sessao";
 import { db, schema } from "@/db";
+import { exigirGestaoWeb } from "@/os/acesso";
 
 /**
  * Liga uma usina órfã ao cliente certo.
@@ -12,12 +12,15 @@ import { db, schema } from "@/db";
  * É o outro lado da decisão de não inventar dono: o coletor deixa a usina sem
  * cliente, e aqui uma pessoa diz de quem ela é. Um clique, e o alerta daquela
  * usina passa a encontrar o contrato, o telefone e a ART do dossiê.
+ *
+ * É da gestão: o vínculo errado leva a geração de um cliente para o dossiê e o
+ * relatório mensal de outro, e não se percebe olhando a tela.
  */
 export async function ligarAoCliente(
   usinaId: string,
   clienteId: string,
 ): Promise<{ erro?: string }> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirGestaoWeb();
 
   const usina = await db.query.usina.findFirst({
     where: and(
@@ -49,10 +52,14 @@ export async function ligarAoCliente(
   });
   if (!cliente) return { erro: "Cliente não encontrado." };
 
-  await db
+  // O "sem dono" vai junto no UPDATE: entre a leitura lá em cima e aqui, outra
+  // pessoa pode ter escolhido.
+  const ligada = await db
     .update(schema.usina)
     .set({ clienteId })
-    .where(eq(schema.usina.id, usinaId));
+    .where(and(eq(schema.usina.id, usinaId), isNull(schema.usina.clienteId)))
+    .returning({ id: schema.usina.id });
+  if (!ligada.length) return { erro: "Esta usina já foi ligada a um cliente. Recarregue a tela." };
 
   revalidatePath("/usinas/sem-dono");
   revalidatePath("/usinas");
@@ -70,7 +77,7 @@ export async function ligarAoCliente(
  * dossiê de outro.
  */
 export async function ligarAoProjeto(usinaId: string, projetoId: string): Promise<{ erro?: string }> {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirGestaoWeb();
 
   const [usina, projeto] = await Promise.all([
     db.query.usina.findFirst({
@@ -87,10 +94,21 @@ export async function ligarAoProjeto(usinaId: string, projetoId: string): Promis
   if (usina.clienteId) return { erro: "Esta usina já foi ligada a um cliente. Recarregue a tela." };
   if (projeto.usinaId) return { erro: "Esta venda já tem uma usina. Recarregue a tela." };
 
-  await db.transaction(async (tx) => {
-    await tx.update(schema.usina).set({ clienteId: projeto.clienteId }).where(eq(schema.usina.id, usina.id));
-    await tx.update(schema.projeto).set({ usinaId: usina.id, atualizadoEm: new Date() }).where(eq(schema.projeto.id, projeto.id));
+  const ligou = await db.transaction(async (tx) => {
+    // As duas pontas livres, conferidas no próprio UPDATE (duas abas abertas).
+    const [u] = await tx
+      .update(schema.usina)
+      .set({ clienteId: projeto.clienteId })
+      .where(and(eq(schema.usina.id, usina.id), isNull(schema.usina.clienteId)))
+      .returning({ id: schema.usina.id });
+    if (!u) return false;
+    await tx
+      .update(schema.projeto)
+      .set({ usinaId: usina.id, atualizadoEm: new Date() })
+      .where(and(eq(schema.projeto.id, projeto.id), isNull(schema.projeto.usinaId)));
+    return true;
   });
+  if (!ligou) return { erro: "Esta usina já foi ligada a um cliente. Recarregue a tela." };
 
   revalidatePath("/usinas/sem-dono");
   revalidatePath("/usinas");

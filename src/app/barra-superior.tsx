@@ -4,8 +4,10 @@ import { ChevronDown, ClipboardList, KanbanSquare, Plus, Search, Sun } from "luc
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 
+import { Sino } from "./sino";
+
 /**
- * A barra de cima do conteúdo: busca em tudo e o botão "Novo".
+ * A barra de cima do conteúdo: busca em tudo, o sino e o botão "Novo".
  *
  * A busca é a porta de entrada dos grandes sistemas (Stripe, Linear, GitHub):
  * em vez de lembrar em que tela mora cada coisa, digita-se o nome do cliente,
@@ -15,9 +17,11 @@ import { useEffect, useRef } from "react";
 export function BarraSuperior({
   podeCriarOs,
   podeCriarProjeto,
+  avisosPorLer,
 }: {
   podeCriarOs: boolean;
   podeCriarProjeto: boolean;
+  avisosPorLer: number;
 }) {
   const campo = useRef<HTMLInputElement>(null);
   const menu = useRef<HTMLDetailsElement>(null);
@@ -68,6 +72,8 @@ export function BarraSuperior({
         />
         <kbd aria-hidden>Ctrl K</kbd>
       </form>
+
+      <Sino naoLidos={avisosPorLer} />
 
       {(podeCriarOs || podeCriarProjeto) && (
         <details className="menu-novo" ref={menu}>

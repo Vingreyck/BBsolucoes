@@ -188,6 +188,11 @@ export async function lerDocumentoDeEntrada(
             r.lido.linhas.filter((l) => l.origem === "observacao").map((l) => ({ descricao: l.descricao, quantidade: l.quantidade, unidade: l.unidade })),
           );
           aviso = "Os componentes do kit vieram na observação e foram lidos pela IA: confira as quantidades.";
+        } else {
+          aviso =
+            "A nota tem um item só e um texto na observação que não virou itens" +
+            ("erro" in r ? " (a leitura com IA falhou agora)" : "") +
+            ". Se for um kit, lance os componentes à mão ou mande a nota de novo mais tarde.";
         }
       } else {
         aviso = "A nota tem um item só e um texto na observação que não deu para separar em itens. Confira e lance à mão o que faltar.";

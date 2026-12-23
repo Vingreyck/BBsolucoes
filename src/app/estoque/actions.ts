@@ -1,10 +1,10 @@
 "use server";
 
 import { and, asc, eq } from "drizzle-orm";
-import ExcelJS from "exceljs";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { linhasDoXlsx, PlanilhaRecusada, textoDoCsv } from "@/dados/abrir-planilha";
 import { db, schema } from "@/db";
 import type { LinhaDaEntrada } from "@/db/schema/estoque";
 import { tipoDoDocumento } from "@/documentos/conteudo";
@@ -62,7 +62,7 @@ async function tentar(fn: () => Promise<string | void>): Promise<Mensagem> {
     const ok = await fn();
     return ok ? { ok } : {};
   } catch (e) {
-    if (e instanceof ErroEstoque) return { erro: e.message };
+    if (e instanceof ErroEstoque || e instanceof PlanilhaRecusada) return { erro: e.message };
     throw e;
   }
 }
@@ -375,42 +375,13 @@ export async function salvarItemAction(itemId: string, form: FormData): Promise<
 
 const PLANILHA_MAXIMA = 10 * 1024 * 1024;
 
-/** A célula do ExcelJS como texto (fórmula vira o resultado; texto rico, o texto). */
-function celula(v: unknown): string {
-  if (v === null || v === undefined) return "";
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "object" && "result" in v) return String((v as { result: unknown }).result ?? "");
-  if (typeof v === "object" && "richText" in v) return (v as { richText: { text: string }[] }).richText.map((r) => r.text).join("");
-  if (typeof v === "object" && "text" in v) return String((v as { text: unknown }).text ?? "");
-  return String(v);
-}
-
 async function tabelaDaPlanilha(arquivo: File): Promise<string[][]> {
   const conteudo = Buffer.from(await arquivo.arrayBuffer());
   if (/\.xlsx$/i.test(arquivo.name) || (conteudo[0] === 0x50 && conteudo[1] === 0x4b)) {
-    const livro = new ExcelJS.Workbook();
-    try {
-      await livro.xlsx.load(conteudo as unknown as ArrayBuffer);
-    } catch {
-      throw new ErroEstoque("Não deu para abrir a planilha. Salve como .xlsx (Excel) ou .csv e tente de novo.");
-    }
     // A aba com mais linhas preenchidas: a do estoque costuma ser a maior.
-    const aba = [...livro.worksheets].sort((a, b) => b.actualRowCount - a.actualRowCount)[0];
-    const linhas: string[][] = [];
-    aba?.eachRow({ includeEmpty: false }, (linha) => {
-      const celulas: string[] = [];
-      linha.eachCell({ includeEmpty: true }, (c, i) => {
-        celulas[i - 1] = celula(c.value);
-      });
-      linhas.push(Array.from(celulas, (c) => c ?? ""));
-    });
-    return linhas;
+    return linhasDoXlsx(conteudo, "maior");
   }
-  if (/\.(csv|txt)$/i.test(arquivo.name)) {
-    // O Excel em português salva CSV em Windows-1252; UTF-8 com acento quebrado denuncia.
-    const utf8 = conteudo.toString("utf8");
-    return lerCsv(utf8.includes("\uFFFD") ? new TextDecoder("windows-1252").decode(conteudo) : utf8);
-  }
+  if (/\.(csv|txt)$/i.test(arquivo.name)) return lerCsv(textoDoCsv(conteudo));
   if (/\.xls$/i.test(arquivo.name)) throw new ErroEstoque("Planilha .xls antiga: abra no Excel e salve como .xlsx.");
   throw new ErroEstoque("A planilha precisa ser .xlsx ou .csv.");
 }

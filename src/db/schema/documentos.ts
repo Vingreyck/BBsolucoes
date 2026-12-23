@@ -90,6 +90,11 @@ export const documento = pgTable(
     criadoPor: uuid("criado_por").references(() => usuario.id, {
       onDelete: "set null",
     }),
+    /** O próprio cliente mandou, pelo link de acompanhamento: a equipe confere. */
+    enviadoPeloCliente: boolean("enviado_pelo_cliente").notNull().default(false),
+    /** Por que voltou para o cliente. O texto aparece para ele no acompanhamento. */
+    devolvidoMotivo: text("devolvido_motivo"),
+    devolvidoEm: timestamp("devolvido_em", { withTimezone: true }),
     /**
      * Entrou pelo catálogo de equipamentos (datasheet ou Inmetro de um modelo).
      * Trocar o inversor ou o módulo do projeto troca estes anexos sozinho.

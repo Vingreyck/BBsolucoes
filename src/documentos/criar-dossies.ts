@@ -3,6 +3,8 @@ import "dotenv/config";
 import { and, asc, eq, inArray, isNull, sql } from "drizzle-orm";
 
 import { db, schema } from "../db";
+import { empresaPrincipal } from "../db/empresa-principal";
+import { naoConta } from "./cobranca";
 
 /**
  * Cria um dossiê por venda a partir do que o Drive já organizou, e prende cada
@@ -45,7 +47,7 @@ function anoDaPasta(origem: string | null): string | null {
 async function main() {
   const simular = process.argv.includes("--simular");
 
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal();
   if (!empresa) {
     console.error("Nenhuma empresa no banco. Rode `npm run db:seed` primeiro.");
     process.exit(1);
@@ -196,10 +198,10 @@ async function main() {
      * segundo projeto.
      */
     const tipos = new Set(
-      grupo.docs.filter((d) => d.status !== "trabalho").map((d) => d.tipo),
+      grupo.docs.filter((d) => !naoConta(d.status)).map((d) => d.tipo),
     );
     for (const s of soltos) {
-      if (s.clienteId === grupo.clienteId && s.status !== "trabalho") tipos.add(s.tipo);
+      if (s.clienteId === grupo.clienteId && !naoConta(s.status)) tipos.add(s.tipo);
     }
 
     const etapa = etapaPelosDocumentos(tipos);

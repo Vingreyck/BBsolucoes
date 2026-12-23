@@ -4415,7 +4415,6 @@ html[data-tema="escuro"] .mapa .leaflet-tile-pane {
 
 .menu-novo {
   position: relative;
-  margin-left: auto;
 }
 
 .menu-novo summary {
@@ -12677,4 +12676,259 @@ textarea {
 }
 .es-previsto-lista li.feito small {
   color: var(--ok);
+}
+
+/* ---- relatórios do estoque ------------------------------------------------ */
+
+.rel-campo {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.rel-campo .es-campo {
+  width: auto;
+}
+
+.rel-campo .es-campo.rel-curto {
+  width: 5.5rem;
+}
+
+.rel-marca {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  color: var(--ink-2);
+}
+
+.rel-barra {
+  padding-inline: 0;
+  border-bottom: 0;
+}
+
+.rel-rodape {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  border-top: 1px solid var(--line-soft);
+  font-size: 0.82rem;
+  color: var(--ink-2);
+}
+
+.rel-solta {
+  padding: 0.4rem 1rem 0.8rem;
+}
+
+.lista .tabela td.rel-materiais {
+  white-space: normal;
+}
+
+/* ==== Avisos (23/12/2026) ==================================================
+ * O sino na barra de cima e a página de avisos. Por ler é a barra cobre à
+ * esquerda e o título em negrito, nunca só a cor.
+ * ========================================================================= */
+
+.sino {
+  position: relative;
+  margin-left: auto;
+}
+
+.sino-botao {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--line-soft);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  box-shadow: var(--shadow);
+  transition:
+    background-color 0.15s var(--ease),
+    color 0.15s var(--ease);
+}
+
+.sino-botao:hover,
+.sino-botao[aria-expanded="true"] {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.sino-numero {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border: 2px solid var(--bg);
+  border-radius: 999px;
+  box-sizing: content-box;
+  background: var(--acao-base);
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.sino-lista {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 950;
+  display: flex;
+  flex-direction: column;
+  width: min(400px, calc(100vw - 2rem));
+  max-height: min(70vh, 560px);
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--raio);
+  box-shadow: var(--shadow-alta);
+}
+
+.sino-lista > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.7rem 0.9rem;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 0.9rem;
+}
+
+.sino-lista .avisos {
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.sino-lista .aviso-texto > span:not(.sr-only) {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.sino-vazio {
+  margin: 0;
+  padding: 1.4rem 1rem;
+  color: var(--ink-3);
+  font-size: 0.84rem;
+  text-align: center;
+}
+
+.sino-todos {
+  padding: 0.65rem;
+  border-top: 1px solid var(--line-soft);
+  color: var(--accent);
+  font-size: 0.82rem;
+  font-weight: 600;
+  text-align: center;
+  text-decoration: none;
+}
+
+.sino-todos:hover {
+  background: var(--surface-2);
+}
+
+.avisos {
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--raio);
+  box-shadow: var(--shadow);
+}
+
+.avisos li + li {
+  border-top: 1px solid var(--line-soft);
+}
+
+.aviso {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 0.15rem 0.7rem;
+  align-items: start;
+  padding: 0.75rem 0.9rem;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.aviso:hover,
+.aviso:focus-visible {
+  background: var(--surface-2);
+}
+
+.aviso-icone {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--surface-3);
+  color: var(--ink-3);
+}
+
+.aviso-texto {
+  display: grid;
+  gap: 0.15rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.aviso-texto > strong {
+  font-size: 0.87rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.aviso-texto > span {
+  color: var(--ink-2);
+  font-size: 0.81rem;
+  line-height: 1.45;
+}
+
+.aviso time {
+  padding-top: 0.1rem;
+  color: var(--ink-3);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.aviso.por-ler::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--energia);
+}
+
+.aviso.por-ler .aviso-icone {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.aviso.por-ler .aviso-texto > strong {
+  font-weight: 650;
+}
+
+@media (max-width: 560px) {
+  /* no celular a lista ocupa a largura toda, e não a do botão */
+  .sino {
+    position: static;
+  }
+
+  .sino-lista {
+    right: 0.75rem;
+    left: 0.75rem;
+    width: auto;
+  }
 }

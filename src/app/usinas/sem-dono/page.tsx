@@ -1,8 +1,8 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { CheckCircle2, Hourglass, Info } from "lucide-react";
 
-import { exigirUsuario } from "@/auth/sessao";
 import { db, schema } from "@/db";
+import { exigirGestaoWeb } from "@/os/acesso";
 
 import { instalacoesSemUsina, projetosSemUsina } from "@/geracao/pendencias-de-usina";
 import { sugerirVendasParaUsina } from "@/geracao/sugestao-dono";
@@ -26,7 +26,7 @@ export const dynamic = "force-dynamic";
  */
 
 export default async function SemDono() {
-  const usuario = await exigirUsuario();
+  const usuario = await exigirGestaoWeb();
 
   const orfas = await db.query.usina.findMany({
     where: sql`${schema.usina.empresaId} = ${usuario.empresaId} and ${schema.usina.clienteId} is null and ${schema.usina.arquivadaEm} is null`,

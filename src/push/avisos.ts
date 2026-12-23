@@ -1,5 +1,6 @@
 import { eq, inArray } from "drizzle-orm";
 
+import { avisarPessoas } from "@/avisos/avisos";
 import { db, schema } from "@/db";
 import { configApns, enviarApns } from "./apns";
 import { enviarPush, pushConfigurado, type Aviso } from "./fcm";
@@ -34,11 +35,15 @@ export async function avisarUsuario(usuarioId: string, aviso: Aviso): Promise<vo
   }
 }
 
-/** Atalho usado pelo fluxo da OS: monta o texto e avisa o responsável. */
+/**
+ * Atalho usado pelo fluxo da OS: monta o texto, deixa no sino do site e toca o
+ * celular do responsável. O push sai na hora, sem esperar a ronda dos avisos: OS
+ * nova, remarcada ou cancelada muda o dia de quem está na rua.
+ */
 export async function avisarOs(
   usuarioId: string,
   motivo: MotivoAviso,
-  os: { id: string; numero: number; prioridade: string; clienteId: string; agendadaPara?: string | null },
+  os: { id: string; empresaId: string; numero: number; prioridade: string; clienteId: string; agendadaPara?: string | null },
 ): Promise<void> {
   try {
     const cliente = await db.query.cliente.findFirst({
@@ -52,6 +57,13 @@ export async function avisarOs(
       quando: quandoLegivel(os.agendadaPara),
     });
     aviso.dados.osId = os.id;
+    await avisarPessoas(db, os.empresaId, [usuarioId], {
+      tipo: "os",
+      titulo: aviso.titulo,
+      texto: aviso.corpo,
+      link: `/os/${os.id}`,
+      ordemServicoId: os.id,
+    });
     await avisarUsuario(usuarioId, aviso);
   } catch (e) {
     console.warn("[push] aviso de OS não saiu:", e instanceof Error ? e.message : e);

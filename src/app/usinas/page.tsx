@@ -9,6 +9,7 @@ import {
   leitura as leituraTable,
   usina as usinaTable,
 } from "@/db/schema";
+import { ehGestaoWeb } from "@/os/acesso";
 
 import { Cabecalho, Vazio } from "../_ui";
 import { endereco, paginar, Paginacao } from "../_ui/paginacao";
@@ -243,14 +244,16 @@ export default async function Usinas({
           </>
         }
         acoes={
-          <>
-            <a href="/usinas/sem-dono" className="botao secundario">
-              <Unlink size={15} aria-hidden /> Sem dono
-            </a>
-            <a href="/cadastro" className="botao">
-              <Plus size={15} aria-hidden /> Nova usina
-            </a>
-          </>
+          ehGestaoWeb(usuario.papel) ? (
+            <>
+              <a href="/usinas/sem-dono" className="botao secundario">
+                <Unlink size={15} aria-hidden /> Sem dono
+              </a>
+              <a href="/cadastro" className="botao">
+                <Plus size={15} aria-hidden /> Nova usina
+              </a>
+            </>
+          ) : undefined
         }
       />
 

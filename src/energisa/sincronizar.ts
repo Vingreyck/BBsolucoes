@@ -1,8 +1,8 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 
+import { avisarPessoas } from "@/avisos/avisos";
 import { db, schema } from "@/db";
 import { moverNaEsteira } from "@/projeto/esteira";
-import { avisarUsuario } from "@/push/avisos";
 
 import {
   acaoNaEsteira,
@@ -25,6 +25,8 @@ export type { ItemEnergisa };
  */
 
 export interface ResumoSincronizacao {
+  /** Linhas entendidas, antes do corte do recomeço. Zero com a lista cheia = o portal mudou o formato. */
+  reconhecidos: number;
   lidos: number;
   novos: number;
   mudaram: number;
@@ -41,11 +43,16 @@ export async function sincronizar(empresaId: string, crus: Record<string, unknow
     columns: { recomecoEm: true },
   });
   const corte = empresa?.recomecoEm ?? null;
-  const itens = crus
-    .map(normalizarItem)
-    .filter((i): i is ItemEnergisa => i !== null)
-    .filter((i) => !corte || !i.dataAbertura || i.dataAbertura >= corte);
-  const resumo: ResumoSincronizacao = { lidos: itens.length, novos: 0, mudaram: 0, vinculados: 0, movidos: [] };
+  const reconhecidos = crus.map(normalizarItem).filter((i): i is ItemEnergisa => i !== null);
+  const itens = reconhecidos.filter((i) => !corte || !i.dataAbertura || i.dataAbertura >= corte);
+  const resumo: ResumoSincronizacao = {
+    reconhecidos: reconhecidos.length,
+    lidos: itens.length,
+    novos: 0,
+    mudaram: 0,
+    vinculados: 0,
+    movidos: [],
+  };
   if (!itens.length) return resumo;
 
   const existentes = await db.query.energisaProjeto.findMany({ where: eq(schema.energisaProjeto.empresaId, empresaId) });
@@ -146,9 +153,9 @@ export async function vincularPendentes(empresaId: string): Promise<number> {
 
 /**
  * Para cada projeto do Selebi com linha na Energisa: anota a situação nova no
- * projeto, move o cartão quando a regra manda (`acaoNaEsteira`) e avisa no
- * celular quem cuida daquela etapa e o responsável pelo projeto. Devolve os
- * nomes dos clientes movidos.
+ * projeto, move o cartão quando a regra manda (`acaoNaEsteira`) e avisa quem
+ * cuida da etapa em que ele estava e o responsável pelo projeto — quem cuida da
+ * etapa nova é avisado pela própria esteira. Devolve os nomes dos clientes movidos.
  *
  * **Avançar** é conferido em toda leitura, não só quando a situação muda: se
  * a Energisa aprovou a vistoria antes de o projeto chegar ao "Pedido de
@@ -184,14 +191,13 @@ export async function reagirNaEsteira(empresaId: string): Promise<string[]> {
     }),
   ]);
   const movidos: string[] = [];
-  const avisos: { para: Set<string>; titulo: string; corpo: string; projetoId: string }[] = [];
 
   /** Quem recebe: o responsável pelo projeto e quem cuida da etapa em que ele estava. */
-  const destinatarios = (p: (typeof projetos)[number]) => {
+  const destinatarios = (p: (typeof projetos)[number]): string[] => {
     const ids = new Set<string>();
     if (p.responsavelId) ids.add(p.responsavelId);
     for (const u of equipe) if (p.etapa.papelResponsavel && u.papel === p.etapa.papelResponsavel) ids.add(u.id);
-    return ids;
+    return [...ids];
   };
 
   for (const p of projetos) {
@@ -215,6 +221,8 @@ export async function reagirNaEsteira(empresaId: string): Promise<string[]> {
         empresaId,
         projetoId: p.id,
         direcao: acao,
+        deEtapaId: p.etapaId,
+        avisarTambem: destinatarios(p),
         observacao: submetido
           ? `Automático: a Energisa registrou o projeto (${v.numero}, ${situacao}): foi submetido.`
           : acao === "avancar"
@@ -224,36 +232,21 @@ export async function reagirNaEsteira(empresaId: string): Promise<string[]> {
       if (nova) {
         texto += ` O projeto foi para "${nova.nome}" automaticamente.`;
         movidos.push(p.cliente.nome);
-        avisos.push({
-          para: destinatarios(p),
-          projetoId: p.id,
-          titulo: submetido
-            ? `Projeto na Energisa: ${p.cliente.nome}`
-            : acao === "avancar"
-              ? `Vistoria aprovada: ${p.cliente.nome}`
-              : `Vistoria reprovada: ${p.cliente.nome}`,
-          corpo: submetido
-            ? `A Energisa registrou o projeto (${situacao}). Foi para ${nova.nome} sozinho: acompanhe a análise.`
-            : acao === "avancar"
-              ? `A Energisa aceitou o pedido de vistoria (${situacao}). O projeto foi para ${nova.nome} sozinho.`
-              : `O projeto voltou para ${nova.nome}. Corrija e peça a vistoria de novo.`,
-        });
       }
     } else if (novidade && p.situacao === "em_andamento" && p.etapa.slug === "aprovacao_concessionaria") {
       // Etapa 9: a aprovação não move sozinha (a obra precisa de técnico e dia), mas avisa quem cuida dela.
-      if (liberaOsDeInstalacao(v.fase)) {
-        avisos.push({
-          para: destinatarios(p),
+      const aprovou = liberaOsDeInstalacao(v.fase);
+      if (aprovou || v.fase === "indeferido") {
+        await avisarPessoas(db, empresaId, destinatarios(p), {
+          tipo: "etapa",
+          titulo: `Energisa ${aprovou ? "aprovou" : "indeferiu"}: ${p.cliente.nome}`,
+          texto: aprovou
+            ? "Gere a OS de instalação: escolha o técnico e o dia, e o projeto anda sozinho."
+            : "Veja o motivo no portal da Energisa e reenvie o projeto.",
+          link: `/projeto/${p.id}`,
           projetoId: p.id,
-          titulo: `Energisa aprovou: ${p.cliente.nome}`,
-          corpo: "Gere a OS de instalação na esteira: escolha o técnico e o dia, e o projeto anda sozinho.",
-        });
-      } else if (v.fase === "indeferido") {
-        avisos.push({
-          para: destinatarios(p),
-          projetoId: p.id,
-          titulo: `Energisa indeferiu: ${p.cliente.nome}`,
-          corpo: "Veja o motivo no portal da Energisa e reenvie o projeto.",
+          chave: `energisa:${v.id}:${v.codigoSituacao}:${v.situacaoDesde.getTime()}`,
+          celular: true,
         });
       }
     }
@@ -272,13 +265,6 @@ export async function reagirNaEsteira(empresaId: string): Promise<string[]> {
         .update(schema.energisaProjeto)
         .set({ aplicadoCodigo: v.codigoSituacao })
         .where(eq(schema.energisaProjeto.id, v.id));
-    }
-  }
-
-  // O aviso vai depois de gravar tudo: é extra, e nunca atrasa nem derruba a leitura.
-  for (const a of avisos) {
-    for (const usuarioId of a.para) {
-      void avisarUsuario(usuarioId, { titulo: a.titulo, corpo: a.corpo, dados: { tipo: "projeto", projetoId: a.projetoId } });
     }
   }
   return movidos;

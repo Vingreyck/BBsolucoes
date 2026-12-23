@@ -611,12 +611,12 @@ export default async function Esteira({
                       </span>
 {gestao && (
                       <div className="mover">
-                        <form action={moverProjeto.bind(null, p.id, "voltar")}>
+                        <form action={moverProjeto.bind(null, p.id, "voltar", p.etapaId)}>
                           <button type="submit" title="Voltar uma etapa" aria-label={`Voltar ${p.cliente.nome} uma etapa`}>
                             <ChevronLeft size={15} aria-hidden />
                           </button>
                         </form>
-                        <form action={moverProjeto.bind(null, p.id, "avancar")}>
+                        <form action={moverProjeto.bind(null, p.id, "avancar", p.etapaId)}>
                           <button type="submit" title="Avançar uma etapa" aria-label={`Avançar ${p.cliente.nome} uma etapa`}>
                             <ChevronRight size={15} aria-hidden />
                           </button>

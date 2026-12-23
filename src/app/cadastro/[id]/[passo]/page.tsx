@@ -2,9 +2,9 @@ import { and, eq } from "drizzle-orm";
 import { notFound } from "next/navigation";
 
 import { ehUuid } from "@/app-movel/http";
-import { exigirUsuario } from "@/auth/sessao";
 import { db } from "@/db";
 import { usina as usinaTable } from "@/db/schema";
+import { exigirAtorWeb, exigirGestaoWeb } from "@/os/acesso";
 
 import { Cabecalho } from "../../../_ui";
 import {
@@ -23,10 +23,11 @@ export default async function CadastroPasso({
 }: {
   params: Promise<{ id: string; passo: string }>;
 }) {
-  const usuario = await exigirUsuario();
   const { id, passo } = await params;
-
   const numero = Number(passo);
+  // O último passo fecha a ficha com o valor do contrato: é da gestão.
+  const usuario = await (numero === 5 ? exigirGestaoWeb() : exigirAtorWeb());
+
   // Passo que não existe ou id malformado: 404, e não erro do banco.
   if (!passoPorNumero(numero) || numero < 2 || !ehUuid(id)) notFound();
 

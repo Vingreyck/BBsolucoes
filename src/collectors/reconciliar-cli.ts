@@ -3,6 +3,7 @@ import "dotenv/config";
 import { and, eq, isNull } from "drizzle-orm";
 
 import { db, schema } from "../db";
+import { empresaPrincipal } from "../db/empresa-principal";
 import { reconciliarSeriais } from "./reconciliar";
 
 /**
@@ -14,7 +15,7 @@ import { reconciliarSeriais } from "./reconciliar";
  *   npm run reconciliar
  */
 async function main() {
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal();
   if (!empresa) {
     console.error("Nenhuma empresa no banco. Rode `npm run db:seed` primeiro.");
     process.exit(1);

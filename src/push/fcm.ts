@@ -101,6 +101,17 @@ export function montarMensagem(token: string, a: Aviso) {
 
 export type ResultadoEnvio = "enviado" | "token_invalido" | "falhou";
 
+/**
+ * O Firebase disse que este aparelho não existe mais? Só estas duas respostas
+ * dizem isso. `INVALID_ARGUMENT` sozinho também é a resposta para uma mensagem
+ * mal montada, e um 404 sem `UNREGISTERED` é projeto errado na chave: tratar os
+ * dois como "aparelho morto" apagava todos os celulares da equipe de uma vez, e
+ * cada um só voltava a receber aviso entrando de novo no app.
+ */
+export function aparelhoMorreu(corpo: string): boolean {
+  return /UNREGISTERED/.test(corpo) || /registration token is not a valid/i.test(corpo);
+}
+
 /** `token_invalido`: o app foi desinstalado ou o token trocou — pode apagar. */
 export async function enviarPush(token: string, aviso: Aviso): Promise<ResultadoEnvio> {
   const c = contaDeServico();
@@ -117,7 +128,7 @@ export async function enviarPush(token: string, aviso: Aviso): Promise<Resultado
     });
     if (resposta.ok) return "enviado";
     const texto = await resposta.text();
-    if (resposta.status === 404 || /UNREGISTERED|INVALID_ARGUMENT/.test(texto)) return "token_invalido";
+    if (aparelhoMorreu(texto)) return "token_invalido";
     console.warn(`[push] FCM respondeu ${resposta.status}: ${texto.slice(0, 300)}`);
     return "falhou";
   } catch (e) {

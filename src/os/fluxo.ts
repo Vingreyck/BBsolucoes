@@ -2,7 +2,9 @@ import { randomBytes } from "node:crypto";
 
 import { and, eq, like, notInArray, sql } from "drizzle-orm";
 
+import { avisarEscritorioDaOs } from "@/avisos/avisos";
 import { db, schema } from "@/db";
+import { violouUnico } from "@/db/erros";
 import { sincronizarBaixa } from "@/estoque/baixa";
 import { garantirPrevisto } from "@/estoque/previsto";
 import { aproveitarVistoria } from "@/projeto/aproveitar-vistoria";
@@ -138,20 +140,6 @@ const VERBO: Record<TipoAcao, string> = {
 };
 
 // ---------------------------------------------------------------------------
-
-/** O banco recusou por índice único? (o Drizzle às vezes embrulha o erro) */
-export function violouUnico(erro: unknown, indice?: string): boolean {
-  let atual: unknown = erro;
-  for (let i = 0; i < 4 && atual; i++) {
-    const e = atual as { code?: string; constraint_name?: string; message?: string; cause?: unknown };
-    if (e.code === "23505" && (!indice || e.constraint_name === indice || e.message?.includes(indice))) {
-      return true;
-    }
-    if (indice && typeof e.message === "string" && e.message.includes(indice)) return true;
-    atual = e.cause;
-  }
-  return false;
-}
 
 /** 32 caracteres aleatórios, seguros para URL — a chave do link do relatório. */
 export function novoTokenRelatorio(): string {
@@ -361,14 +349,26 @@ export async function agendarVisitaDeVolta(
   const responsavel = await usuarioDaEmpresa(db, origem.empresaId, volta.responsavelId);
   const dia = diaDoRelogio(volta.dia);
   if (volta.dia && !dia) throw new ErroOs("validacao", "O dia da visita de volta é inválido.");
-  const nova = await abrirVisitaDeVolta(ator, origem, responsavel.id, dia, deixados);
+  let nova: { id: string; numero: number };
+  try {
+    nova = await abrirVisitaDeVolta(ator, origem, responsavel.id, dia, deixados);
+  } catch (e) {
+    // Dois cliques no mesmo instante: os dois passam pela conferência acima, e o banco barra o segundo.
+    if (violouUnico(e, "os_visita_volta_uq")) {
+      throw new ErroOs("validacao", "A visita de volta desta OS já foi aberta.", 409);
+    }
+    throw e;
+  }
   publicar(ator.empresaId, { tipo: "os", ordemId: nova.id });
   return nova;
 }
 
 /** A visita de volta já aberta desta OS, se houver. */
-export async function visitaDeVoltaDe(osId: string): Promise<{ id: string; numero: number } | null> {
-  const ja = await db.query.ordemServico.findFirst({
+export async function visitaDeVoltaDe(
+  osId: string,
+  ex: Transacao | typeof db = db,
+): Promise<{ id: string; numero: number } | null> {
+  const ja = await ex.query.ordemServico.findFirst({
     where: and(eq(schema.ordemServico.osOrigemId, osId), like(schema.ordemServico.descricao, "Visita de volta%")),
     columns: { id: true, numero: true },
   });
@@ -525,6 +525,7 @@ export async function criarOs(ator: Ator, dados: NovaOs): Promise<{ id: string; 
               projetoId: projeto.id,
               direcao: "avancar",
               usuarioId: ator.origem === "sistema" ? null : ator.id,
+              deEtapaId: projeto.etapaId,
               observacao: `Automático: ${numeroOs(os.numero)} de vistoria aberta.`,
               tx,
             });
@@ -736,6 +737,12 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
     const motivo = exigirMotivo(acao.motivo, "Diga por que o atendimento parou.");
     await atualizar(c, { status: "aguardando_peca" });
     await evento(c, "pausada", { motivo });
+    // Peça não aparece sozinha: quem compra é o escritório.
+    await avisarEscritorioDaOs(c.tx, c.os, {
+      titulo: (cliente) => `OS ${numeroOs(c.os.numero)} esperando peça: ${cliente}`,
+      texto: motivo,
+      quemFez: c.ator.id,
+    });
   },
 
   async retomar(c) {
@@ -781,7 +788,12 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
     // a conclusão ser recusada por inteiro se ele não existir — a OS nova só é
     // aberta depois, quando a transação já fechou.
     const deixados = itens.filter((i) => i.agendar);
-    if (acao.agendamento && deixados.length) {
+    // Reaberta e concluída de novo: a visita de volta da primeira vez continua valendo.
+    const jaAberta = deixados.length ? await visitaDeVoltaDe(c.os.id, c.tx) : null;
+    let faltaMarcar = false;
+    if (jaAberta) {
+      c.avisos.push(`A visita de volta já está aberta: ${numeroOs(jaAberta.numero)}.`);
+    } else if (acao.agendamento && deixados.length) {
       const volta = acao.agendamento;
       const responsavel = await usuarioDaEmpresa(c.tx, c.os.empresaId, volta.responsavelId);
       const dia = diaDoRelogio(volta.dia);
@@ -789,11 +801,21 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
       const origem = c.os;
       const ator = c.ator;
       c.depois.push(async () => {
-        await abrirVisitaDeVolta(ator, origem, responsavel.id, dia, deixados);
+        try {
+          await abrirVisitaDeVolta(ator, origem, responsavel.id, dia, deixados);
+        } catch (e) {
+          await avisarEscritorioDaOs(db, origem, {
+            titulo: (cliente) => `Falta a visita de volta: ${cliente}`,
+            texto: `A OS ${numeroOs(origem.numero)} foi concluída, mas a visita de volta não foi aberta. Marque pela tela da OS.`,
+            quemFez: null,
+          });
+          throw e;
+        }
       });
-    } else if (deixados.length && !acao.agendamento) {
+    } else if (deixados.length) {
       // Sem escolher quem volta, a conclusão passa — mas o escritório precisa
       // saber que ficou item para trás.
+      faltaMarcar = true;
       c.avisos.push(`Ficaram ${deixados.length} itens para uma visita de volta; o escritório precisa agendar.`);
     }
 
@@ -810,6 +832,26 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
     const resolvido = acao.resultado === "resolvido";
     const ehVistoria = c.os.tipo === "vistoria";
 
+    const numero = `OS ${numeroOs(c.os.numero)}`;
+    if (!resolvido || faltaMarcar) {
+      const ficou = faltaMarcar
+        ? `Falta marcar a visita de volta para: ${deixados.map((i) => i.descricao).join("; ")}.`
+        : null;
+      await avisarEscritorioDaOs(c.tx, c.os, {
+        titulo: (cliente) => (resolvido ? `Visita de volta a marcar: ${cliente}` : `${numero} não resolvida: ${cliente}`),
+        texto: [resolvido ? null : laudo?.slice(0, 300), ficou].filter(Boolean).join(" "),
+        quemFez: c.ator.id,
+      });
+    }
+    // O próximo passo é do escritório, mas sem pressa: só o sino.
+    const relatorioPronto = () =>
+      avisarEscritorioDaOs(c.tx, c.os, {
+        titulo: (cliente) => `${numero} concluída: ${cliente}`,
+        texto: "O relatório está pronto para enviar ao cliente.",
+        quemFez: c.ator.id,
+        celular: false,
+      });
+
     // O alerta que originou a OS está resolvido junto.
     if (resolvido) {
       await c.tx
@@ -818,7 +860,10 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
         .where(eq(schema.alerta.ordemServicoId, c.os.id));
     }
 
-    if (!c.os.projetoId) return;
+    if (!c.os.projetoId) {
+      if (resolvido) await relatorioPronto();
+      return;
+    }
 
     /**
      * A vistoria anda a esteira mesmo "não resolvida". Ela é levantamento, não
@@ -849,6 +894,7 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
      * de vistoria" (OS aberta antes da etapa existir) atravessa as duas.
      */
     const alvo = modelo?.etapaSlug || ETAPA_DA_OS[c.os.tipo];
+    let avancou = false;
     if (alvo) {
       const projetoId = c.os.projetoId;
       const pode = ehVistoria ? new Set([ETAPA_ESPERA_VISTORIA, alvo]) : new Set([alvo]);
@@ -864,6 +910,7 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
           projetoId,
           direcao: "avancar",
           usuarioId: c.ator.id,
+          deEtapaId: projeto.etapaId,
           observacao: `Automático: ${numeroOs(c.os.numero)} concluída.`,
           tx: c.tx,
         });
@@ -873,11 +920,15 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
         break;
       }
       if (nova) {
+        avancou = true;
         await evento(c, "esteira", { etapa: nova.nome, projetoId }, true);
         c.avisos.push(`O projeto avançou para "${nova.nome}".`);
         if (!resolvido) c.avisos.push("A vistoria foi concluída como não resolvida: confira o laudo antes de seguir.");
       }
     }
+
+    // O projeto que andou já avisou quem cuida da etapa nova.
+    if (resolvido && !avancou) await relatorioPronto();
 
     // Chegando na etapa de documentos com tudo já na pasta, anda de novo.
     const empresaId = c.os.empresaId;
@@ -904,6 +955,11 @@ const APLICAR: { [T in TipoAcao]: Aplicador<T> } = {
     const motivo = exigirMotivo(acao.motivo, "Diga por que não foi possível atender.");
     await atualizar(c, { status: "aberta", agendadaPara: null });
     await evento(c, "nao_atendida", { motivo, agendadaPara: campoRelogio(c.os.agendadaPara) });
+    await avisarEscritorioDaOs(c.tx, c.os, {
+      titulo: (cliente) => `OS ${numeroOs(c.os.numero)} não atendida: ${cliente}`,
+      texto: `${motivo.replace(/[.\s]+$/, "")}. Marque outro dia.`,
+      quemFez: c.ator.id,
+    });
   },
 
   async cancelar(c, acao) {

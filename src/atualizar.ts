@@ -37,10 +37,26 @@ interface Etapa {
   script: string;
   argumentos?: string[];
   /** Quando devolve false, a etapa é pulada com o motivo explicado. */
-  quando?: () => { rodar: boolean; motivo?: string };
+  quando?: () => Condicao;
   /** Falhou uma vez, alerta. Sem isto, só depois de algumas rodadas seguidas. */
   critica?: boolean;
+  /** Teto de tempo, em minutos. Passou disso a etapa é encerrada e conta como falha. */
+  minutos?: number;
 }
+
+/** `pausa`: pulada só porque é noite — o que vinha falhando continua no aviso. */
+interface Condicao {
+  rodar: boolean;
+  motivo?: string;
+  pausa?: boolean;
+}
+
+/**
+ * Nenhuma etapa leva isto: a maior coleta termina em poucos minutos. Sem teto,
+ * uma conexão pendurada segurava a rodada para sempre — e com ela a cópia de
+ * segurança, a detecção e todas as rodadas seguintes, sem uma linha de erro.
+ */
+const MINUTOS_PADRAO = 20;
 
 const PASTA_DADOS = "dados";
 
@@ -75,19 +91,18 @@ function horaLocal(): number {
 }
 
 /** As coletas que falam com portal usam isto; as locais, não. */
-function dentroDoDiaSolar(): { rodar: boolean; motivo?: string } {
+function dentroDoDiaSolar(): Condicao {
   const hora = horaLocal();
   if (hora >= AMANHECE && hora <= ANOITECE) return { rodar: true };
   return {
     rodar: false,
+    pausa: true,
     motivo: `são ${hora}h e nenhuma usina gera à noite — consultar o portal agora só gastaria chamada`,
   };
 }
 
 /** Junta a janela solar com outra condição, como a credencial estar no `.env`. */
-function soDeDia(
-  extra: () => { rodar: boolean; motivo?: string },
-): () => { rodar: boolean; motivo?: string } {
+function soDeDia(extra: () => Condicao): () => Condicao {
   return () => {
     const credencial = extra();
     if (!credencial.rodar) return credencial;
@@ -246,15 +261,33 @@ const ETAPAS: Etapa[] = [
   },
 ];
 
+const WINDOWS = process.platform === "win32";
+
 function executar(etapa: Etapa): Promise<boolean> {
   return new Promise((resolve) => {
     const processo = spawn(
       "npx",
       ["tsx", etapa.script, ...(etapa.argumentos ?? [])],
-      { stdio: "inherit", shell: process.platform === "win32" },
+      // Grupo próprio no Linux: o `npx` abre outro processo por baixo, e encerrar
+      // só o de cima deixaria o script pendurado rodando sozinho.
+      { stdio: "inherit", shell: WINDOWS, detached: !WINDOWS },
     );
-    processo.on("close", (codigo) => resolve(codigo === 0));
-    processo.on("error", () => resolve(false));
+    const minutos = etapa.minutos ?? MINUTOS_PADRAO;
+    const relogio = setTimeout(() => {
+      console.error(`\n${etapa.nome} passou de ${minutos} min sem terminar: encerrando.`);
+      try {
+        if (WINDOWS || !processo.pid) processo.kill("SIGKILL");
+        else process.kill(-processo.pid, "SIGKILL");
+      } catch {
+        processo.kill("SIGKILL");
+      }
+    }, minutos * 60_000);
+    const terminar = (ok: boolean) => {
+      clearTimeout(relogio);
+      resolve(ok);
+    };
+    processo.on("close", (codigo) => terminar(codigo === 0));
+    processo.on("error", () => terminar(false));
   });
 }
 
@@ -264,11 +297,11 @@ async function main() {
   await avisarMonitor("/start");
 
   for (const etapa of ETAPAS) {
-    const condicao = etapa.quando?.() ?? { rodar: true };
+    const condicao: Condicao = etapa.quando?.() ?? { rodar: true };
 
     if (!condicao.rodar) {
       console.log(`\n── ${etapa.nome}: pulada (${condicao.motivo})`);
-      resultados.push({ nome: etapa.nome, estado: "pulada", motivo: condicao.motivo });
+      resultados.push({ nome: etapa.nome, estado: "pulada", motivo: condicao.motivo, pausa: condicao.pausa });
       continue;
     }
 

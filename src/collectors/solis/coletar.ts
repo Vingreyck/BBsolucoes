@@ -3,6 +3,8 @@ import "dotenv/config";
 import { and, eq, inArray } from "drizzle-orm";
 
 import { db, schema } from "../../db";
+import { empresaPrincipal } from "../../db/empresa-principal";
+import { abrirAlertaDoPortal, fecharAlertasDoPortal, recusarListaVazia, solAlto } from "../alertas-do-portal";
 import { donoConhecido } from "../dono";
 import { InversorSolis, SolisClient, UsinaSolis } from "./client";
 
@@ -172,6 +174,7 @@ async function coletarConta(
   const usinas = (respUsinas.data?.page?.records ?? []) as UsinaSolis[];
   const contadores = respUsinas.data?.stationStatusVo;
   resultado.usinas = usinas.length;
+  await recusarListaVazia(conta.id, usinas.length, "A Solis");
 
   console.log(
     `  ${usinas.length} usinas` +
@@ -367,55 +370,66 @@ async function coletarConta(
    * estado do inversor e conta os alarmes da usina. Quando a fonte já sabe,
    * perguntar é melhor que adivinhar.
    */
-  const agora = new Date();
+  const naoFechar = new Set<string>();
+  const comInversorLido = new Set<string>();
+  const deDia = solAlto();
 
   for (const inv of inversores) {
     const usinaId = inv.stationId ? usinaPorId.get(inv.stationId) : undefined;
-    if (!usinaId || inv.state === undefined || inv.state === 1) continue;
+    if (!usinaId || inv.state === undefined) continue;
+    comInversorLido.add(usinaId);
+    if (inv.state === 1) continue;
+    naoFechar.add(usinaId);
+    // Offline cedo ou no fim da tarde é o inversor dormindo, não defeito.
+    if (inv.state === 2 && !deDia) continue;
 
-    const gravado = await db
-      .insert(schema.alerta)
-      .values({
-        empresaId,
-        usinaId,
-        tipo: inv.state === 2 ? "sem_comunicacao" : "alarme_inversor",
-        severidade: "critico",
-        mensagem:
-          `Inversor ${inv.sn ?? inv.id} está ` +
-          `${ESTADO_ROTULO[inv.state] ?? `com estado ${inv.state}`}, ` +
-          "segundo o portal da Solis",
-        codigoFabricante: `solis-estado-${inv.state}`,
-        abertoEm: agora,
-      })
-      .onConflictDoNothing()
-      .returning({ id: schema.alerta.id });
-    if (gravado.length) resultado.alertas++;
+    const novo = await abrirAlertaDoPortal({
+      empresaId,
+      usinaId,
+      tipo: inv.state === 2 ? "sem_comunicacao" : "alarme_inversor",
+      severidade: "critico",
+      codigo: `solis-estado-${inv.state}`,
+      mensagem:
+        `Inversor ${inv.sn ?? inv.id} está ` +
+        `${ESTADO_ROTULO[inv.state] ?? `com estado ${inv.state}`}, ` +
+        "segundo o portal da Solis",
+    });
+    if (novo) resultado.alertas++;
   }
+  // Todos os inversores da usina online: o que estava aberto acabou.
+  await fecharAlertasDoPortal(
+    empresaId,
+    "solis-estado-",
+    [...comInversorLido].filter((id) => !naoFechar.has(id)),
+  );
+
+  const semAlarme: string[] = [];
 
   for (const u of usinas as (UsinaSolis & {
     alarmCount?: number;
     alarmMsg?: string;
   })[]) {
     const usinaId = usinaPorId.get(u.id);
-    if (!usinaId || !u.alarmCount) continue;
+    if (!usinaId) continue;
+    if (!u.alarmCount) {
+      if (u.alarmCount === 0) semAlarme.push(usinaId);
+      continue;
+    }
 
-    const gravado = await db
-      .insert(schema.alerta)
-      .values({
-        empresaId,
-        usinaId,
-        tipo: "alarme_inversor",
-        severidade: "atencao",
-        mensagem:
-          `${u.alarmCount} alarme(s) abertos na usina, segundo o portal da Solis` +
-          (u.alarmMsg ? `: ${u.alarmMsg}` : ""),
-        codigoFabricante: "solis-alarme-usina",
-        abertoEm: agora,
-      })
-      .onConflictDoNothing()
-      .returning({ id: schema.alerta.id });
-    if (gravado.length) resultado.alertas++;
+    const novo = await abrirAlertaDoPortal({
+      empresaId,
+      usinaId,
+      tipo: "alarme_inversor",
+      severidade: "atencao",
+      codigo: "solis-alarme-usina",
+      umPorUsina: true,
+      mensagem:
+        `${u.alarmCount} alarme(s) abertos na usina, segundo o portal da Solis` +
+        (u.alarmMsg ? `: ${u.alarmMsg}` : ""),
+    });
+    if (novo) resultado.alertas++;
   }
+  await fecharAlertasDoPortal(empresaId, "solis-alarme-usina", semAlarme);
 
   await db
     .update(schema.contaPortal)
@@ -436,7 +450,7 @@ async function main() {
     process.exit(1);
   }
 
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal("solis");
   if (!empresa) {
     console.error("Nenhuma empresa no banco. Rode `npm run db:seed` primeiro.");
     process.exit(1);

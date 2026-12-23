@@ -3,6 +3,8 @@ import "dotenv/config";
 import { and, eq, isNull } from "drizzle-orm";
 
 import { db, schema } from "../../db";
+import { empresaPrincipal } from "../../db/empresa-principal";
+import { abrirAlertaDoPortal, fecharAlertasDoPortal, recusarListaVazia } from "../alertas-do-portal";
 import { donoConhecido } from "../dono";
 import { FusionSolarClient } from "./client";
 
@@ -83,7 +85,7 @@ async function main() {
     process.exit(1);
   }
 
-  const empresa = await db.query.empresa.findFirst();
+  const empresa = await empresaPrincipal("huawei");
   if (!empresa) {
     console.error("Nenhuma empresa no banco. Rode `npm run db:seed` primeiro.");
     process.exit(1);
@@ -145,6 +147,7 @@ async function main() {
   console.log("Lendo usinas...");
   const { usinas, rota } = await cliente.listarUsinas();
   console.log(`  ${usinas.length} usinas (rota ${rota})`);
+  await recusarListaVazia(conta.id, usinas.length, "A Huawei");
 
   const usinaPorCodigo = new Map<string, string>();
   /**
@@ -257,6 +260,7 @@ async function main() {
   let leituras = 0;
   let alertas = 0;
   let noite = 0;
+  const saudaveis: string[] = [];
 
   for (const linha of linhas) {
     const usinaId = linha.stationCode
@@ -315,27 +319,27 @@ async function main() {
     }
 
     if (saude === EM_FALHA || saude === DESCONECTADO) {
-      const resultado = await db
-        .insert(schema.alerta)
-        .values({
-          empresaId: empresa.id,
-          usinaId,
-          tipo: saude === EM_FALHA ? "alarme_inversor" : "sem_comunicacao",
-          severidade: "critico",
-          mensagem:
-            saude === EM_FALHA
-              ? "Usina em falha, segundo o portal da Huawei"
-              : (geracaoDia ?? 0) > 0
-                ? `Usina desconectada durante o dia, depois de gerar ${geracaoDia} kWh, segundo o portal da Huawei`
-                : "Usina desconectada e sem geração hoje, segundo o portal da Huawei",
-          codigoFabricante: `huawei-saude-${saude}`,
-          abertoEm: dia,
-        })
-        .onConflictDoNothing()
-        .returning({ id: schema.alerta.id });
-      if (resultado.length) alertas++;
+      const novo = await abrirAlertaDoPortal({
+        empresaId: empresa.id,
+        usinaId,
+        tipo: saude === EM_FALHA ? "alarme_inversor" : "sem_comunicacao",
+        severidade: "critico",
+        codigo: `huawei-saude-${saude}`,
+        umPorUsina: true,
+        mensagem:
+          saude === EM_FALHA
+            ? "Usina em falha, segundo o portal da Huawei"
+            : (geracaoDia ?? 0) > 0
+              ? `Usina desconectada durante o dia, depois de gerar ${geracaoDia} kWh, segundo o portal da Huawei`
+              : "Usina desconectada e sem geração hoje, segundo o portal da Huawei",
+      });
+      if (novo) alertas++;
+    } else if (saude !== undefined) {
+      // O portal diz que está bem: o que estava aberto acabou.
+      saudaveis.push(usinaId);
     }
   }
+  await fecharAlertasDoPortal(empresa.id, "huawei-saude-", saudaveis);
 
   await db
     .update(schema.contaPortal)

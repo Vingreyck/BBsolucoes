@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
 import { exigirUsuario } from "@/auth/sessao";
+import { linhasDoXlsx, PlanilhaRecusada, textoDoCsv } from "@/dados/abrir-planilha";
 import { db, schema } from "@/db";
 import { tipoDoDocumento } from "@/documentos/conteudo";
 import { driveConfigurado, enviarArquivo, garantirPasta } from "@/documentos/drive";
@@ -13,7 +14,6 @@ import { itemDaBase, type ItemDaBase } from "@/equipamentos/base";
 import { chaveDoModelo, lerPlanilhaDePrecos, lerPreco, linhasDoCsv } from "@/equipamentos/planilha";
 import { idDaBase, type TipoDeEquipamento } from "@/equipamentos/regras";
 import { ressincronizarModelo } from "@/projeto/datasheets";
-import ExcelJS from "exceljs";
 
 const PAGINA = "/administracao/equipamentos";
 const TIPOS = new Set(["inversor", "microinversor", "modulo"]);
@@ -212,27 +212,17 @@ export async function importarPlanilhaDePrecos(dados: FormData): Promise<void> {
 
   let linhas: string[][] = [];
   if (/\.xlsx$/i.test(arquivo.name)) {
-    const livro = new ExcelJS.Workbook();
-    await livro.xlsx.load(conteudo as unknown as ArrayBuffer);
-    const aba = livro.worksheets[0];
-    aba?.eachRow({ includeEmpty: false }, (linha) => {
-      const celulas: string[] = [];
-      linha.eachCell({ includeEmpty: true }, (c, i) => {
-        const v = c.value as unknown;
-        const t =
-          v === null || v === undefined
-            ? ""
-            : typeof v === "object" && v !== null && "result" in v
-              ? String((v as { result: unknown }).result ?? "")
-              : typeof v === "object" && v !== null && "richText" in v
-                ? (v as { richText: { text: string }[] }).richText.map((r) => r.text).join("")
-                : String(v);
-        celulas[i - 1] = t;
-      });
-      linhas.push(Array.from(celulas, (c) => c ?? ""));
-    });
+    // O `voltar` fica fora do `try`: no Next ele é uma exceção.
+    let recusa: string | null = null;
+    try {
+      linhas = await linhasDoXlsx(conteudo);
+    } catch (e) {
+      if (!(e instanceof PlanilhaRecusada)) throw e;
+      recusa = e.message;
+    }
+    if (recusa) voltar({ erro: recusa });
   } else if (/\.(csv|txt)$/i.test(arquivo.name)) {
-    linhas = linhasDoCsv(conteudo.toString("utf8"));
+    linhas = linhasDoCsv(textoDoCsv(conteudo));
   } else {
     voltar({ erro: "A planilha precisa ser .xlsx ou .csv." });
   }

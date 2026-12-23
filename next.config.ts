@@ -47,6 +47,13 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
 
   experimental: {
+    /**
+     * Quanto do corpo do pedido passa pelo `middleware.ts`. O padrão é 10 MB, e
+     * o que sobra é **cortado em silêncio**: o memorial de 30 MB chegava pela
+     * metade e o envio falhava sem dizer por quê. Igual ao maior teto do
+     * `Caddyfile`, que é quem recusa de verdade o que é grande demais.
+     */
+    middlewareClientMaxBodySize: "70mb",
     serverActions: {
       /**
        * O padrão do Next é 1 MB, e não serve aqui: há memoriais escaneados de

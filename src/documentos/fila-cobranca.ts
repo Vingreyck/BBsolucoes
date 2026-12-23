@@ -1,16 +1,17 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 
-import { faltaNoDossie, numeroWhatsapp, pedidosAoCliente } from "./cobranca";
+import { faltaNoDossie, numeroWhatsapp, pedidosAoCliente, tiposEntregues } from "./cobranca";
 
 /**
  * Quem cobrar, e de quê: os dossiês em andamento em que falta documento que é
  * do cliente mandar.
  *
- * Usa a mesma regra da tela de dossiês (`exigencia_documento` + etapa atual +
- * documento da pessoa valendo para todas as vendas dela), só que olhando
- * apenas para o que o cliente manda — ver `cobranca.ts`.
+ * Usa a mesma regra da esteira (`situacaoDosDocumentos`): exigência + etapa
+ * atual + documento da pessoa valendo para todas as vendas dela, e contrato só
+ * conta depois de assinado. Aqui só se olha para o que o cliente manda — ver
+ * `cobranca.ts`.
  */
 
 export interface LinhaCobranca {
@@ -25,6 +26,8 @@ export interface LinhaCobranca {
   etapaDesde: Date | null;
   /** Os tipos que o cliente deve, na ordem da mensagem. */
   tipos: string[];
+  /** Dos que faltam, os que ele mandou e voltaram: tipo → motivo. */
+  devolvidos: Record<string, string>;
   ultimaCobranca: { quando: Date; por: string | null } | null;
   vezes: number;
 }
@@ -50,25 +53,38 @@ export async function filaDeCobranca(
       with: {
         cliente: { columns: { id: true, nome: true, telefone: true } },
         etapa: { columns: { nome: true, ordem: true } },
-        documentos: { columns: { tipo: true, status: true } },
+        documentos: {
+          columns: { tipo: true, status: true, devolvidoMotivo: true },
+          orderBy: asc(schema.documento.devolvidoEm),
+        },
       },
     }),
   ]);
   if (!projetos.length) return [];
 
-  // Documento da pessoa (CNH, RG) vale para qualquer venda dela.
+  // Documento da pessoa (CNH, RG) vale para qualquer venda dela. O que pertence a
+  // outra venda não conta: o contrato do sistema de 2024 não é o da ampliação.
   const clientes = [...new Set(projetos.map((p) => p.clienteId))];
   const daPessoa = await db
-    .select({ clienteId: schema.documento.clienteId, tipo: schema.documento.tipo, status: schema.documento.status })
+    .select({
+      clienteId: schema.documento.clienteId,
+      tipo: schema.documento.tipo,
+      status: schema.documento.status,
+      devolvidoMotivo: schema.documento.devolvidoMotivo,
+    })
     .from(schema.documento)
-    .where(and(eq(schema.documento.empresaId, empresaId), inArray(schema.documento.clienteId, clientes)));
-  const tiposDaPessoa = new Map<string, Set<string>>();
-  for (const d of daPessoa) {
-    if (d.status === "trabalho") continue;
-    const s = tiposDaPessoa.get(d.clienteId) ?? new Set<string>();
-    s.add(d.tipo);
-    tiposDaPessoa.set(d.clienteId, s);
-  }
+    .where(
+      and(
+        eq(schema.documento.empresaId, empresaId),
+        inArray(schema.documento.clienteId, clientes),
+        isNull(schema.documento.projetoId),
+      ),
+    );
+  const docsDaPessoa = new Map<string, { tipo: string; status: string; devolvidoMotivo: string | null }[]>();
+  for (const d of daPessoa) docsDaPessoa.set(d.clienteId, [...(docsDaPessoa.get(d.clienteId) ?? []), d]);
+
+  const assinatura = new Set<string>(exigencias.filter((e) => e.exigeAssinatura).map((e) => e.tipo));
+  assinatura.add("contrato");
 
   const cobrancas = await db
     .select({
@@ -97,12 +113,18 @@ export async function filaDeCobranca(
 
   const linhas: LinhaCobranca[] = [];
   for (const p of projetos) {
-    const entregues = new Set<string>(p.documentos.filter((d) => d.status !== "trabalho").map((d) => d.tipo));
-    for (const t of tiposDaPessoa.get(p.clienteId) ?? []) entregues.add(t);
+    const naPasta = [...(docsDaPessoa.get(p.clienteId) ?? []), ...p.documentos];
+    const entregues = tiposEntregues(naPasta, assinatura);
     const falta = faltaNoDossie(p.etapa.ordem, exigencias, entregues).map((e) => e.tipo);
     const tipos = pedidosAoCliente(falta.filter(pode));
     if (!tipos.length) continue;
     const h = historico.get(p.id);
+    // Em ordem de devolução: se o mesmo documento voltou duas vezes, vale o último motivo.
+    const devolvidos = Object.fromEntries(
+      naPasta
+        .filter((d) => d.status === "devolvido" && d.devolvidoMotivo && tipos.includes(d.tipo))
+        .map((d) => [d.tipo, d.devolvidoMotivo as string]),
+    );
     linhas.push({
       projetoId: p.id,
       titulo: p.titulo,
@@ -113,6 +135,7 @@ export async function filaDeCobranca(
       etapa: p.etapa.nome,
       etapaDesde: p.etapaDesde ?? null,
       tipos,
+      devolvidos,
       ultimaCobranca: h ? { quando: h.quando, por: h.por } : null,
       vezes: h?.vezes ?? 0,
     });
