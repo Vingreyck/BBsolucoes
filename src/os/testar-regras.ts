@@ -555,6 +555,14 @@ async function testarRetrace() {
   confere(primeira.indexOf("conta de luz") < primeira.indexOf("padrão de energia"), "a conta de luz vem antes da foto do padrão");
   const lembrete = mensagemDeCobranca({ cliente: "João", empresa: "BB Soluções", tipos: ["foto_padrao"], jaCobrado: true });
   confere(lembrete.includes("passando para lembrar") && lembrete.includes("ainda falta:"), "a segunda cobrança é um lembrete, no singular");
+  const comLink = mensagemDeCobranca({
+    cliente: "Ana", empresa: "BB Soluções", tipos: ["documento_pessoal", "uc_geradora"], jaCobrado: false,
+    link: "https://x/acompanhar/abc", devolvidos: { documento_pessoal: "Está cortado. " },
+  });
+  confere(comLink.includes("\nhttps://x/acompanhar/abc\n"), "com o link, ele vai sozinho na linha, para o WhatsApp reconhecer");
+  confere(comLink.includes("(frente e verso). O que chegou não serviu: Está cortado\n"), "o que voltou vai com o motivo");
+  confere(!comLink.includes("legível. O que chegou"), "e só no documento que voltou");
+  confere(!tiposEntregues([{ tipo: "documento_pessoal", status: "devolvido" }], new Set()).size, "devolvido não conta como entregue");
   confere(linkWhatsapp("5579999991234", `a b${String.fromCharCode(10)}c`) === "https://wa.me/5579999991234?text=a%20b%0Ac", "o link leva o texto codificado");
 
   const agora = new Date(2026, 9, 30, 15);
@@ -563,7 +571,7 @@ async function testarRetrace() {
 
   const linha = (id: string, cobradoHaDias: number | null, naEtapaHaDias: number): LinhaCobranca => ({
     projetoId: id, titulo: id, clienteId: id, cliente: id, telefone: null, whatsapp: null, etapa: "x",
-    etapaDesde: new Date(agora.getTime() - naEtapaHaDias * 86_400_000), tipos: ["foto_padrao"],
+    etapaDesde: new Date(agora.getTime() - naEtapaHaDias * 86_400_000), tipos: ["foto_padrao"], devolvidos: {},
     ultimaCobranca: cobradoHaDias === null ? null : { quando: new Date(agora.getTime() - cobradoHaDias * 86_400_000), por: null },
     vezes: cobradoHaDias === null ? 0 : 1,
   });
