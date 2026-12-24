@@ -140,6 +140,12 @@ body {
   padding: 0;
 }
 
+/* Link no meio do texto, sem estilo próprio: a cor da marca, e não o azul do navegador,
+   que some no escuro. O :where não pesa nada, então qualquer outra regra vence esta. */
+:where(a:not([class])) {
+  color: var(--accent);
+}
+
 body {
   background: var(--bg);
   color: var(--ink);
@@ -1882,6 +1888,16 @@ body {
   color: var(--crit);
   font-weight: 500;
 }
+.aviso.atencao {
+  border-left-color: var(--warn);
+  background: var(--warn-soft);
+  color: var(--ink);
+}
+.aviso.atencao > svg {
+  vertical-align: -0.15em;
+  margin-right: 0.2rem;
+  color: var(--warn);
+}
 
 /* abas e filtros da lista */
 .abas {
@@ -3235,6 +3251,11 @@ html[data-tema="escuro"] .mapa .leaflet-tile-pane {
   );
   gap: 0.85rem;
   margin: 1rem 0 1.25rem;
+}
+
+/* Quatro números (Estoque, Usinas): os quatro numa linha, ou dois e dois. */
+.indicadores:has(> :nth-child(4):last-child) {
+  grid-template-columns: repeat(auto-fit, minmax(max(140px, min((100% - 0.85rem) / 2, (680px - 100%) * 999)), 1fr));
 }
 
 .indicador {
@@ -5926,6 +5947,7 @@ a.resultado:hover {
   overflow-x: auto;
   overflow-y: hidden;
   flex-wrap: nowrap;
+  scrollbar-width: none;
 }
 
 .aba {
@@ -5934,6 +5956,29 @@ a.resultado:hover {
   border-bottom-width: 2px;
   font-weight: 500;
   transition: color 0.12s, border-color 0.12s;
+}
+
+/* No dedo as abas deslizam. Com mouse, aba escondida não se acha: ficam mais juntas
+   e, se ainda assim não couberem, passam para a segunda linha. */
+@media (min-width: 701px) {
+  .abas {
+    flex-wrap: wrap;
+    overflow: visible;
+  }
+}
+
+/* A que desliza corta o que passa da borda: a linha da aba ativa fica por dentro. */
+@media (max-width: 700px) {
+  .aba {
+    margin-bottom: 0;
+  }
+}
+
+@media (min-width: 701px) and (max-width: 1400px) {
+  .aba {
+    gap: 0.3rem;
+    padding-inline: 0.4rem;
+  }
 }
 
 .aba:hover {
@@ -6028,9 +6073,38 @@ a.celula-dupla:hover strong {
   font-weight: 600;
 }
 
+/* A coluna estica os filhos: o selo ficava uma barra da largura da célula. */
+.celula-dupla > .pilula {
+  align-self: flex-start;
+  margin-bottom: 0.15rem;
+}
+
 .celula-dupla small {
   font-size: 0.76rem;
   color: var(--ink-3);
+}
+
+/* Nome comprido vai para a segunda linha. Sem quebra, empurrava a tabela para fora do
+   cartão nas telas de notebook. Data, número e situação continuam numa linha só. */
+.tabela .celula-dupla,
+.tabela .meta-pessoa,
+.tabela td.quebra {
+  white-space: normal;
+}
+
+.tabela .celula-dupla {
+  min-width: 8.5rem;
+}
+
+.nao-quebra {
+  white-space: nowrap;
+}
+
+/* Coluna de apoio (a venda, na lista de OS): só aparece quando sobra largura. */
+@media (max-width: 1500px) {
+  .tabela .col-larga {
+    display: none;
+  }
 }
 
 .numero-os {
@@ -7556,7 +7630,8 @@ a.funil-rotulo:hover {
   overflow: visible;
 }
 
-@media (max-width: 1000px) {
+/* Até 1200px, com o menu aberto, sobra pouco: a tabela desliza dentro do cartão. */
+@media (max-width: 1200px) {
   .tabela-rolagem {
     overflow-x: auto;
   }
@@ -8473,6 +8548,21 @@ a.funil-rotulo:hover {
   font-size: 0.78rem;
 }
 
+/* o estoque não cobre o previsto da OS */
+.falta-material {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--warn);
+}
+.falta-material > svg {
+  flex: none;
+  margin-top: 0.05rem;
+}
+
 /* até duas linhas para o nome, em vez de cortar em "Luciana Pr…" */
 .cartao-os .linha2 {
   display: -webkit-box;
@@ -9305,6 +9395,12 @@ button.botao-icone {
   min-height: 32px;
   padding: 0.3rem 0.7rem;
   font-size: 0.8rem;
+}
+
+.cliente-os-rota {
+  color: var(--ink-3);
+  font-size: 0.78rem;
+  line-height: 1.45;
 }
 
 /* ---- checklist da OS: respostas em botão, foto num clique ---------------- */
@@ -12197,7 +12293,7 @@ textarea {
   text-align: left;
   color: var(--ink-3);
 }
-.es-conf th.num {
+.es-conf .num {
   text-align: right;
 }
 .es-conf td {

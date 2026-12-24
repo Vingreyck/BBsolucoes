@@ -20,7 +20,9 @@ import { PAPEIS_OS } from "@/app-movel/permissoes";
 import { db, schema } from "@/db";
 
 import { ErroOs, podeVer, type Ator } from "./acesso";
-import { PRIORIDADE_PESO, type StatusOs, type TipoOs } from "./tipos";
+import { coordenadaDaUsina } from "./destino";
+import { encerrada, PRIORIDADE_PESO, type StatusOs, type TipoOs } from "./tipos";
+import { pontoDaVisitaAnterior, type LugarDaVisita, type RegistroComPonto } from "./visita-anterior";
 
 /**
  * O que as telas leem da OS. Tudo por empresa, e o técnico só enxerga as dele.
@@ -180,7 +182,7 @@ function buscarCompleta(filtro: SQL | undefined) {
       cliente: true,
       usina: true,
       projeto: {
-        columns: { id: true, titulo: true },
+        columns: { id: true, titulo: true, usinaId: true },
         with: { etapa: { columns: { nome: true, slug: true } } },
       },
       responsavel: { columns: { id: true, nome: true } },
@@ -271,6 +273,98 @@ export async function vistoriaDoProjeto(empresaId: string, projetoId: string) {
     orderBy: desc(schema.ordemServico.numero),
   });
   return vistorias.find((v) => v.status === "concluida") ?? vistorias[0] ?? null;
+}
+
+/** O que basta de uma OS para saber onde o cliente dela fica. */
+interface OsNoMapa {
+  id: string;
+  status: StatusOs;
+  clienteId: string;
+  usinaId: string | null;
+  projetoId: string | null;
+  usina: { latitude: string | null; longitude: string | null } | null;
+  projeto: { usinaId: string | null } | null;
+}
+
+/**
+ * Onde o cliente fica, pela visita anterior, nas OS abertas em que a usina não diz.
+ * Quem ainda não tem lugar conhecido fica de fora. A chave é o id da OS.
+ */
+export async function lugaresPelaVisitaAnterior(empresaId: string, ordens: OsNoMapa[]): Promise<Map<string, LugarDaVisita>> {
+  const semLugar = ordens.filter((o) => !encerrada(o.status) && !coordenadaDaUsina(o.usina));
+  const registros = await registrosComPonto(empresaId, [...new Set(semLugar.map((o) => o.clienteId))]);
+  // Por cliente: com centenas de OS, cada uma olhar os registros de todas levava segundos.
+  const porCliente = new Map<string, RegistroComPonto[]>();
+  for (const r of registros) {
+    const deste = porCliente.get(r.clienteId);
+    if (deste) deste.push(r);
+    else porCliente.set(r.clienteId, [r]);
+  }
+  const lugares = new Map<string, LugarDaVisita>();
+  for (const o of semLugar) {
+    const lugar = pontoDaVisitaAnterior(
+      { clienteId: o.clienteId, usinaId: o.usinaId ?? o.projeto?.usinaId ?? null, projetoId: o.projetoId },
+      porCliente.get(o.clienteId) ?? [],
+    );
+    if (lugar) lugares.set(o.id, lugar);
+  }
+  return lugares;
+}
+
+/**
+ * Tudo o que tem ponto do GPS nas OS destes clientes: "Estou a caminho", "Cheguei" e as
+ * fotos. A cancelada não ensina nada: pode ter sido teste, ou ida ao endereço errado.
+ */
+async function registrosComPonto(empresaId: string, clienteIds: string[]): Promise<RegistroComPonto[]> {
+  if (clienteIds.length === 0) return [];
+  const { ordemServico, osAnexo, osEvento, projeto } = schema;
+  const daOs = {
+    ordemId: ordemServico.id,
+    clienteId: ordemServico.clienteId,
+    usinaId: sql<string | null>`coalesce(${ordemServico.usinaId}, ${projeto.usinaId})`,
+    projetoId: ordemServico.projetoId,
+  };
+  const destesClientes = and(
+    eq(ordemServico.empresaId, empresaId),
+    inArray(ordemServico.clienteId, clienteIds),
+    ne(ordemServico.status, "cancelada"),
+  );
+  const [idas, fotos] = await Promise.all([
+    db
+      .select({
+        ...daOs,
+        evento: osEvento.tipo,
+        latitude: osEvento.latitude,
+        longitude: osEvento.longitude,
+        precisaoM: osEvento.precisaoM,
+        quando: osEvento.ocorridoEm,
+      })
+      .from(osEvento)
+      .innerJoin(ordemServico, eq(osEvento.ordemServicoId, ordemServico.id))
+      .leftJoin(projeto, eq(ordemServico.projetoId, projeto.id))
+      .where(and(destesClientes, inArray(osEvento.tipo, ["deslocamento", "iniciada"]), isNotNull(osEvento.latitude))),
+    db
+      .select({
+        ...daOs,
+        latitude: osAnexo.latitude,
+        longitude: osAnexo.longitude,
+        capturadoEm: osAnexo.capturadoEm,
+        criadoEm: osAnexo.criadoEm,
+      })
+      .from(osAnexo)
+      .innerJoin(ordemServico, eq(osAnexo.ordemServicoId, ordemServico.id))
+      .leftJoin(projeto, eq(ordemServico.projetoId, projeto.id))
+      .where(and(destesClientes, isNotNull(osAnexo.latitude))),
+  ]);
+  return [
+    ...idas.map(({ evento, ...r }) => ({ ...r, tipo: evento === "iniciada" ? ("chegada" as const) : ("saida" as const) })),
+    ...fotos.map(({ capturadoEm, criadoEm, ...r }) => ({
+      ...r,
+      tipo: "foto" as const,
+      precisaoM: null,
+      quando: capturadoEm ?? criadoEm,
+    })),
+  ];
 }
 
 /**

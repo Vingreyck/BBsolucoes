@@ -18,8 +18,8 @@ import { avisoDoServidor, HORAS_SEM_LEITURA, horasUteis, itensDoDia, noExpedient
  * (`atualizar.ts`), e cada passo decide se é a hora dele.
  *
  * 1. Vigia: portal que parou de coletar, leitura da concessionária parada,
- *    cópia de segurança e disco. Um aviso por problema, que sai do sino sozinho
- *    quando se resolve.
+ *    cópia de segurança, disco e a chave que faz o celular tocar. Um aviso por
+ *    problema, que sai do sino sozinho quando se resolve.
  * 2. Confere os documentos de novo: o projeto com a papelada completa que ficou
  *    para trás por um erro no envio anda aqui.
  * 3. De manhã, o dia de cada um: um aviso só, com o que espera por aquela pessoa.

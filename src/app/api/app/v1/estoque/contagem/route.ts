@@ -10,11 +10,13 @@ export const dynamic = "force-dynamic";
 /**
  * A contagem de inventário feita no celular (com o leitor de código de barras).
  *
- *   POST { idCliente, observacao?, linhas: [{ itemId, contado, ean? }] }
- *     → { contagemId, itens, ajustes, repetida }
+ *   POST { idCliente, observacao?, enviadoEm?, linhas: [{ itemId, contado, ean?, contadoEm? }] }
+ *     → { contagemId, itens, ajustes, mantidos, repetida }
  *
  * O saldo de cada item contado passa a ser o número contado; a diferença vira
- * ajuste no livro. Item não contado fica como está. `ean` é o código lido para
+ * ajuste no livro. Item não contado fica como está. `contadoEm` e `enviadoEm`
+ * são a hora do celular: a contagem que esperou sinal não apaga o que entrou ou
+ * saiu nesse meio-tempo (app 1.0.3 em diante). `ean` é o código lido para
  * um item que ainda não tinha: fica gravado nele. O `idCliente` torna o
  * reenvio da fila seguro. Só quem tem `estoque.contar` (adm e estoque).
  */
@@ -39,12 +41,13 @@ export async function POST(req: Request) {
       itemId: typeof l.itemId === "string" && ehUuid(l.itemId) ? l.itemId : "",
       contado: l.contado,
       ean: typeof l.ean === "string" ? l.ean : null,
+      contadoEm: l.contadoEm,
     }));
 
   try {
     const r = await lancarContagem(
       { id: usuario.id, empresaId: usuario.empresaId },
-      { origem: "app", idCliente, observacao: texto(corpo.observacao, 300) || null, linhas },
+      { origem: "app", idCliente, observacao: texto(corpo.observacao, 300) || null, enviadoEm: corpo.enviadoEm, linhas },
     );
     return json(r, r.repetida ? 200 : 201);
   } catch (e) {

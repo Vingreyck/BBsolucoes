@@ -4,7 +4,7 @@ import { db } from "@/db";
 import { accessToken, driveConfigurado } from "@/documentos/drive";
 import { lerEstadoColetor } from "@/sistema/alertas";
 import { verificarColetor, verificarPortais, type Verificacao } from "@/sistema/saude";
-import { anexosPendentes, conferirCopias, contasQueColetam } from "@/sistema/vigia";
+import { anexosPendentes, avisosNoCelular, conferirCopias, contasQueColetam } from "@/sistema/vigia";
 
 export const dynamic = "force-dynamic";
 
@@ -15,12 +15,13 @@ export const dynamic = "force-dynamic";
  *
  * Sem login de propósito: o monitor não tem sessão. Por isso o corpo só diz o
  * nome de cada verificação e uma frase curta — nada de endereço, credencial ou
- * dado de cliente. O Drive é conferido no máximo a cada 5 minutos, para um
- * monitor chamando de minuto em minuto não virar uma consulta ao Google por
- * minuto.
+ * dado de cliente. O Drive é conferido no máximo a cada 5 minutos, e a chave do
+ * push a cada 30, para um monitor chamando de minuto em minuto não virar uma
+ * consulta ao Google por minuto.
  */
 
 let driveCache: { quando: number; resultado: Verificacao } | null = null;
+let pushCache: { quando: number; resultado: Verificacao } | null = null;
 
 async function verificarBanco(): Promise<Verificacao> {
   try {
@@ -55,6 +56,15 @@ async function verificarDrive(): Promise<Verificacao> {
   return resultado;
 }
 
+/** Sem resposta da Google ou da Apple não é problema daqui: quem tem defeito é a chave. */
+async function verificarCelulares(): Promise<Verificacao> {
+  if (pushCache && Date.now() - pushCache.quando < 1_800_000) return pushCache.resultado;
+  const demorou = new Promise<null>((resolver) => setTimeout(() => resolver(null), 8_000));
+  const resultado = (await Promise.race([avisosNoCelular(), demorou])) ?? { nome: "avisos no celular", ok: true, detalhe: "sem resposta agora" };
+  pushCache = { quando: Date.now(), resultado };
+  return resultado;
+}
+
 /** Uma consulta que falha vira uma linha da resposta, e não um erro 500 sem explicação. */
 async function conferir(nome: string, fazer: () => Promise<Verificacao>): Promise<Verificacao> {
   try {
@@ -71,12 +81,17 @@ async function coletaDosPortais(): Promise<Verificacao> {
 }
 
 export async function GET() {
+  // Todas juntas: em fila, a demora de uma somava na da outra, e quem pergunta
+  // (o monitor, o `deploy.sh`) desiste em 15 segundos.
   const verificacoes = [
-    await verificarBanco(),
-    await verificarDrive(),
-    await conferir("anexos esperando o Drive", anexosPendentes),
-    verificarColetor(lerEstadoColetor()),
-    await conferir("coleta dos portais", coletaDosPortais),
+    ...(await Promise.all([
+      verificarBanco(),
+      verificarDrive(),
+      conferir("anexos esperando o Drive", anexosPendentes),
+      conferir("avisos no celular", verificarCelulares),
+      verificarColetor(lerEstadoColetor()),
+      conferir("coleta dos portais", coletaDosPortais),
+    ])),
     ...conferirCopias(),
   ];
   const ok = verificacoes.every((v) => v.ok);

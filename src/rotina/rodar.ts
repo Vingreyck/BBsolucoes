@@ -2,7 +2,7 @@ import "dotenv/config";
 
 import { limparAvisosAntigos } from "@/avisos/avisos";
 import { db } from "@/db";
-import { anexosPendentes, conferirCopias, ultimaRodada } from "@/sistema/vigia";
+import { anexosPendentes, avisosNoCelular, conferirCopias, ultimaRodada } from "@/sistema/vigia";
 import type { Verificacao } from "@/sistema/saude";
 
 import { rotinaDaEmpresa } from "./diaria";
@@ -26,6 +26,8 @@ async function main() {
   const servidor: Verificacao[] = [await anexosPendentes(), ...conferirCopias()];
   const rodada = ultimaRodada();
   if (rodada) servidor.push(rodada);
+  const celulares = await avisosNoCelular();
+  if (celulares) servidor.push(celulares);
 
   const empresas = await db.query.empresa.findMany({ columns: { id: true, nome: true } });
   for (const empresa of empresas) {

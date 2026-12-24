@@ -1,7 +1,9 @@
 import { ScanBarcode } from "lucide-react";
 
 import { exigirEstoque } from "@/estoque/acesso";
-import { itensComSaldo } from "@/estoque/estoque";
+import { contagensFechadas, itensComSaldo } from "@/estoque/estoque";
+import { materialComEquipes } from "@/estoque/relatorios";
+import { numeroOs } from "@/os/tipos";
 
 import { Cabecalho, Cartao } from "../../_ui";
 import { Contagem } from "./contagem";
@@ -16,7 +18,12 @@ export const dynamic = "force-dynamic";
 export default async function ContagemPagina({ searchParams }: { searchParams: Promise<{ erro?: string }> }) {
   const usuario = await exigirEstoque();
   const { erro } = await searchParams;
-  const itens = (await itensComSaldo(usuario.empresaId)).filter((i) => i.ativo);
+  const [todos, fechadas, emCampo] = await Promise.all([
+    itensComSaldo(usuario.empresaId),
+    contagensFechadas(usuario.empresaId, usuario.id),
+    materialComEquipes(usuario.empresaId),
+  ]);
+  const itens = todos.filter((i) => i.ativo);
 
   return (
     <main>
@@ -41,7 +48,17 @@ export default async function ContagemPagina({ searchParams }: { searchParams: P
           ) : (
             <Contagem
               usuarioId={usuario.id}
-              itens={itens.map((i) => ({ id: i.id, nome: i.nome, unidade: i.unidade, saldo: i.saldo, codigo: i.codigo, ean: i.ean }))}
+              fechadas={fechadas}
+              osEmCampo={emCampo.ordens.map(numeroOs)}
+              itens={itens.map((i) => ({
+                id: i.id,
+                nome: i.nome,
+                unidade: i.unidade,
+                saldo: i.saldo,
+                codigo: i.codigo,
+                ean: i.ean,
+                emCampo: emCampo.porItem.get(i.id) ?? 0,
+              }))}
             />
           )}
         </Cartao>

@@ -353,6 +353,7 @@ export interface Demanda {
   quantidade: number;
   /** O dia marcado da OS; nulo quando ainda não tem data. */
   dia: string | null;
+  osId: string;
   numero: number;
   /** previsto = kit da instalação; estimado = o que o tipo de OS costuma levar. */
   base: "previsto" | "estimado";
@@ -377,6 +378,48 @@ export interface LinhaDaPrevisao {
 /** Dias que o fornecedor leva para entregar, quando a tela não diz outro. */
 export const PRAZO_DO_FORNECEDOR = 7;
 
+/** Quem leva primeiro. OS atrasada conta como de hoje; sem data, vai para o fim da fila. */
+function emFila(demandas: Demanda[], hoje: string): Demanda[] {
+  return demandas
+    .map((d) => ({ ...d, dia: d.dia !== null && d.dia < hoje ? hoje : d.dia }))
+    .sort((a, b) => (a.dia ?? "9999").localeCompare(b.dia ?? "9999"));
+}
+
+/** Uma OS marcada que o estoque não cobre, e o que falta para ela (`relatorios.ts`). */
+export interface OsSemMaterial {
+  id: string;
+  numero: number;
+  cliente: string;
+  dia: string | null;
+  falta: { itemId: string; nome: string; unidade: string; precisa: number; quantidade: number }[];
+}
+
+/** O que uma OS pede de um item, e quanto disso o estoque não tem. */
+export interface FaltaNaOs {
+  itemId: string;
+  precisa: number;
+  falta: number;
+}
+
+/**
+ * Que OS fica sem material. O saldo atende na ordem das datas: a de amanhã leva
+ * primeiro, e quem fica sem é a do fim da fila, e não todas.
+ *
+ * Só conta o previsto. O que um tipo de OS costuma levar é estimativa, boa para
+ * comprar, mas não para dizer que uma visita não pode acontecer.
+ */
+export function faltaPorOs(saldos: Map<string, number>, demandas: Demanda[], hoje: string): Map<string, FaltaNaOs[]> {
+  const resta = new Map(saldos);
+  const saida = new Map<string, FaltaNaOs[]>();
+  for (const d of emFila(demandas.filter((x) => x.base === "previsto"), hoje)) {
+    const tem = Math.max(0, resta.get(d.itemId) ?? 0);
+    resta.set(d.itemId, arredondar(tem - d.quantidade));
+    const falta = arredondar(d.quantidade - tem);
+    if (falta > 0) saida.set(d.osId, [...(saida.get(d.osId) ?? []), { itemId: d.itemId, precisa: d.quantidade, falta }]);
+  }
+  return saida;
+}
+
 export function preverFalta(
   itens: (ItemComCusto & { minimo: number | null })[],
   saldos: Map<string, number>,
@@ -388,10 +431,7 @@ export function preverFalta(
   for (const d of demandas) porItem.set(d.itemId, [...(porItem.get(d.itemId) ?? []), d]);
   const linhas: LinhaDaPrevisao[] = [];
   for (const item of itens) {
-    // Atrasada conta como hoje; sem data vai para o fim da fila.
-    const fila = (porItem.get(item.id) ?? [])
-      .map((d) => ({ ...d, dia: d.dia !== null && d.dia < hoje ? hoje : d.dia }))
-      .sort((a, b) => (a.dia ?? "9999").localeCompare(b.dia ?? "9999"));
+    const fila = emFila(porItem.get(item.id) ?? [], hoje);
     const saldo = arredondar(saldos.get(item.id) ?? 0);
     const minimo = item.minimo ?? 0;
     const demanda = arredondar(fila.reduce((t, d) => t + d.quantidade, 0));

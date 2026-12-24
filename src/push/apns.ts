@@ -2,7 +2,7 @@ import { sign } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect } from "node:http2";
 
-import type { Aviso, ResultadoEnvio } from "./fcm";
+import type { Aviso, EstadoDaChave, ResultadoEnvio } from "./fcm";
 
 /**
  * Manda push para o iPhone direto pelo APNs (o serviço de avisos da Apple),
@@ -76,39 +76,71 @@ export function tokenMorto(status: number, motivo: string | undefined): boolean 
   return status === 410 || (status === 400 && (motivo === "BadDeviceToken" || motivo === "DeviceTokenNotForTopic"));
 }
 
+/** O que a resposta da Apple diz da chave (ou do app a que ela dá direito). Status 0: ela não respondeu. */
+export function chaveDoApns(status: number, motivo: string | undefined): EstadoDaChave {
+  if (status === 403 || motivo === "BadTopic" || motivo === "TopicDisallowed") return "recusada";
+  return status === 0 || status === 429 || status >= 500 ? "sem_resposta" : "ok";
+}
+
+/** Um pedido à Apple. Sem resposta em 10 s, o status volta 0. */
+async function pedirAoApns(c: ConfigApns, token: string, mensagem: string): Promise<{ status: number; motivo?: string; corpo: string }> {
+  const autorizacao = `bearer ${jwtAtual(c)}`;
+  const { status, corpo } = await new Promise<{ status: number; corpo: string }>((resolver, rejeitar) => {
+    const sessao = connect(c.servidor);
+    sessao.on("error", rejeitar);
+    const pedido = sessao.request({
+      ":method": "POST",
+      ":path": `/3/device/${token}`,
+      authorization: autorizacao,
+      "apns-topic": c.topico,
+      "apns-push-type": "alert",
+      "apns-priority": "10",
+      "content-type": "application/json",
+    });
+    let status = 0;
+    let corpo = "";
+    pedido.setTimeout(10_000, () => pedido.close());
+    pedido.on("response", (h) => (status = Number(h[":status"])));
+    pedido.on("data", (parte) => (corpo += parte));
+    pedido.on("end", () => {
+      sessao.close();
+      resolver({ status, corpo });
+    });
+    pedido.on("error", (e) => {
+      sessao.close();
+      rejeitar(e);
+    });
+    pedido.end(mensagem);
+  });
+  return { status, corpo, motivo: status !== 200 && corpo ? (JSON.parse(corpo) as { reason?: string }).reason : undefined };
+}
+
+/** Um aparelho que não existe: com a chave boa, a Apple responde só que não o conhece. */
+const NINGUEM = "0".repeat(64);
+
+/** A chave ainda faz os iPhones tocarem? A Apple não tem ensaio, então a pergunta vai para um aparelho inventado. */
+export async function conferirApns(): Promise<EstadoDaChave> {
+  const c = configApns();
+  if (!c) return "sem_chave";
+  try {
+    jwtAtual(c);
+  } catch {
+    return "recusada"; // O arquivo da chave está estragado.
+  }
+  try {
+    const { status, motivo } = await pedirAoApns(c, NINGUEM, montarCorpoApns({ titulo: "Conferência", corpo: "" }));
+    return chaveDoApns(status, motivo);
+  } catch {
+    return "sem_resposta";
+  }
+}
+
 export async function enviarApns(token: string, aviso: Aviso): Promise<ResultadoEnvio> {
   const c = configApns();
   if (!c) return "falhou";
   try {
-    const { status, corpo } = await new Promise<{ status: number; corpo: string }>((resolver, rejeitar) => {
-      const sessao = connect(c.servidor);
-      sessao.on("error", rejeitar);
-      const pedido = sessao.request({
-        ":method": "POST",
-        ":path": `/3/device/${token}`,
-        authorization: `bearer ${jwtAtual(c)}`,
-        "apns-topic": c.topico,
-        "apns-push-type": "alert",
-        "apns-priority": "10",
-        "content-type": "application/json",
-      });
-      let status = 0;
-      let corpo = "";
-      pedido.setTimeout(10_000, () => pedido.close());
-      pedido.on("response", (h) => (status = Number(h[":status"])));
-      pedido.on("data", (parte) => (corpo += parte));
-      pedido.on("end", () => {
-        sessao.close();
-        resolver({ status, corpo });
-      });
-      pedido.on("error", (e) => {
-        sessao.close();
-        rejeitar(e);
-      });
-      pedido.end(montarCorpoApns(aviso));
-    });
+    const { status, motivo, corpo } = await pedirAoApns(c, token, montarCorpoApns(aviso));
     if (status === 200) return "enviado";
-    const motivo = corpo ? (JSON.parse(corpo) as { reason?: string }).reason : undefined;
     if (tokenMorto(status, motivo)) return "token_invalido";
     console.warn(`[push] APNs respondeu ${status}: ${motivo ?? corpo.slice(0, 200)}`);
     return "falhou";

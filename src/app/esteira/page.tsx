@@ -293,7 +293,7 @@ export default async function Esteira({
               </p>
               <p>
                 Os dossiês vindos do Drive entraram com a etapa <strong>deduzida pelos documentos da pasta</strong>, não
-                informada por ninguém. Confira antes de cobrar alguém por isso. Os {concluidos} concluídos saem do
+                informada por ninguém. Confira antes de cobrar alguém por isso. Os concluídos ({concluidos}) saem do
                 quadro; detalhe de cada um em <a href="/documentos">Dossiês</a>.
               </p>
             </Ajuda>
@@ -302,7 +302,7 @@ export default async function Esteira({
         meta={
           <>
             <span>{abertos.length} em aberto</span>
-            {concluidos > 0 && <span>{concluidos} concluídos</span>}
+            {concluidos > 0 && <span>{concluidos} {concluidos === 1 ? "concluído" : "concluídos"}</span>}
           </>
         }
         acoes={

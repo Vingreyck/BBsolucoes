@@ -10,7 +10,7 @@ import { garantirModelos } from "@/os/modelos";
 import { diaDe, foraDoPadrao, inicioDoDia, perdasPorMaterial, preverFalta, somarDias } from "./analise";
 import { registrarMaterial } from "./baixa";
 import { desfazerEntrada, itensComSaldo, lancarAMao, lancarContagem, lancarSaida } from "./estoque";
-import { consumoDasOs, demandaDasOsAbertas, perdasNoPeriodo, relatorioDeSaldo } from "./relatorios";
+import { consumoDasOs, demandaDasOsAbertas, materialComEquipes, osSemMaterial, perdasNoPeriodo, relatorioDeSaldo } from "./relatorios";
 
 /**
  * Os relatórios do estoque contra o banco de verdade:
@@ -122,6 +122,16 @@ async function main() {
     igual([falta.item.id === modulo.id, falta.saldo, falta.demanda, falta.comprar, falta.faltaEm, falta.pedirAte], [true, 8, 13, 5, dia3, hoje], "faltam 5 módulos (os 2 já levados não contam de novo)");
     igual(d.foraDoEstoque.map((f) => f.descricao), ["Inversor X"], "o inversor do kit sem item no estoque é avisado");
     igual(d.semPrevisao.length, 1, "corretiva sem histórico fica fora da conta, avisada");
+
+    // A mesma falta, vista pela OS.
+    const [sem, ...resto] = await osSemMaterial(empresa.id, hoje);
+    igual([sem?.id === proxima.id, sem?.cliente, sem?.dia, sem?.falta.map((f) => [f.itemId === modulo.id, f.precisa, f.quantidade]), resto.length], [true, "Cliente teste", dia3, [[true, 13, 5]], 0], "a OS sem material no estoque, e o que falta para ela");
+    igual((await materialComEquipes(empresa.id)).ordens, [], "ninguém em campo: nada na rua");
+    await db.update(schema.ordemServico).set({ status: "em_andamento" }).where(eq(schema.ordemServico.id, proxima.id));
+    igual((await osSemMaterial(empresa.id, hoje)).length, 0, "a que já está em campo não aparece como sem material");
+    const naRua = await materialComEquipes(empresa.id);
+    igual([naRua.ordens.length, naRua.porItem.get(modulo.id)], [1, 13], "e o que ela levou e não registrou aparece como em campo");
+    await db.update(schema.ordemServico).set({ status: "agendada" }).where(eq(schema.ordemServico.id, proxima.id));
 
     const perdas = perdasPorMaterial(await perdasNoPeriodo(empresa.id, dia10, hoje), doConsumo);
     igual(perdas.map((p) => [p.item.id === cabo.id, p.vezes, p.quantidade, p.lancadas, p.contagens]), [[true, 2, 8, 1, 1]], "perda lançada e falta na contagem somam no cabo");

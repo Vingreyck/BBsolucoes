@@ -10,6 +10,7 @@ import {
   diaADia,
   diaDe,
   diaValido,
+  faltaPorOs,
   filtrarPosicao,
   foraDoPadrao,
   inicioDoDia,
@@ -131,9 +132,9 @@ export async function testarAnalise(confere: Confere): Promise<void> {
     itens,
     new Map([["cabo", 60], ["mod", 12]]),
     [
-      { itemId: "mod", quantidade: 10, dia: "2026-12-28", numero: 7, base: "previsto" },
-      { itemId: "mod", quantidade: 10, dia: "2027-01-05", numero: 8, base: "previsto" },
-      { itemId: "cabo", quantidade: 20, dia: null, numero: 9, base: "previsto" },
+      { itemId: "mod", quantidade: 10, dia: "2026-12-28", osId: "o7", numero: 7, base: "previsto" },
+      { itemId: "mod", quantidade: 10, dia: "2027-01-05", osId: "o8", numero: 8, base: "previsto" },
+      { itemId: "cabo", quantidade: 20, dia: null, osId: "o9", numero: 9, base: "previsto" },
     ],
     "2026-12-23",
     7,
@@ -144,6 +145,26 @@ export async function testarAnalise(confere: Confere): Promise<void> {
   igual([cabo.faltaEm, cabo.comprar, cabo.pedirAte], [null, 10, null], "OS sem data: compra pelo mínimo, sem dia para pedir");
   const negativo = preverFalta([itens[1]], new Map([["mod", -2]]), [], "2026-12-23", 7)[0];
   igual([negativo.faltaEm, negativo.comprar, negativo.pedirAte], ["2026-12-23", 2, "2026-12-23"], "saldo negativo já falta hoje");
+
+  // ------------------------------------------------------------ que OS fica sem material
+  const pede = (osId: string, itemId: string, quantidade: number, dia: string | null, base: "previsto" | "estimado" = "previsto") => ({ itemId, quantidade, dia, osId, numero: 1, base });
+  const faltas = faltaPorOs(
+    new Map([["mod", 12], ["cabo", 60], ["mc4", -3]]),
+    [
+      pede("semData", "mod", 5, null),
+      pede("janeiro", "mod", 10, "2027-01-05"),
+      pede("amanha", "mod", 10, "2026-12-24"),
+      pede("amanha", "cabo", 40, "2026-12-24"),
+      pede("atrasada", "mc4", 2, "2026-12-01"),
+      pede("visita", "mod", 50, "2026-12-24", "estimado"),
+    ],
+    "2026-12-23",
+  );
+  confere(!faltas.has("amanha"), "a OS mais próxima leva o que há primeiro");
+  igual(faltas.get("janeiro"), [{ itemId: "mod", precisa: 10, falta: 8 }], "a seguinte fica com o que sobrou");
+  igual(faltas.get("semData"), [{ itemId: "mod", precisa: 5, falta: 5 }], "a sem data é a última da fila");
+  igual(faltas.get("atrasada"), [{ itemId: "mc4", precisa: 2, falta: 2 }], "saldo negativo vale zero, e não aumenta a falta");
+  confere(!faltas.has("visita"), "estimativa não diz que uma OS está sem material");
 
   // ------------------------------------------------------------ fora do padrão
   const obra = (n: number, modulos: number, cabos: number, tecnicoId = "t1"): ConsumoDaOs => ({

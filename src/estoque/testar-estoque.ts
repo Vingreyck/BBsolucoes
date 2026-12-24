@@ -17,6 +17,9 @@ import {
   juntarVariasNotas,
   lerCsv,
   lerPlanilha,
+  materiaisEmTexto,
+  mexeuDepoisDeContar,
+  momentoDaContagem,
   MOTIVOS_SAIDA,
   previstoDoKit,
   chaveDoNome,
@@ -34,6 +37,7 @@ import {
   situacaoDoSaldo,
   sugerirItem,
   valorEmReais,
+  type MovimentoRecente,
 } from "./regras";
 
 type Confere = (condicao: boolean, o_que: string) => void;
@@ -298,6 +302,48 @@ export function testarEstoque(confere: Confere, _igual?: Igual): void {
     { itemId: "b", diferenca: -2.5 },
   ], "contagem: só o que difere vira ajuste; contado zero de item sem saldo não lança");
   igual(ajustesDaContagem(m({ c: 4 }), m({ c: -2 })), [{ itemId: "c", diferenca: 6 }], "contagem corrige saldo negativo");
+
+  // ------------------------------------------------------- a contagem que chega tarde
+  const as = (hora: string) => new Date(`2026-12-23T${hora}:00-03:00`);
+  const contou = as("14:00");
+  igual(momentoDaContagem(contou.toISOString(), as("18:00").toISOString(), as("18:00")), contou, "contada às 14h e mandada às 18h: vale a hora em que foi contada");
+  igual(
+    momentoDaContagem(new Date(contou.getTime() - 86_400_000).toISOString(), new Date(as("18:00").getTime() - 86_400_000).toISOString(), as("18:00")),
+    contou,
+    "celular com o dia errado: só a diferença vale",
+  );
+  for (const [c, e] of [[undefined, as("18:00").toISOString()], [contou.toISOString(), undefined], ["ontem", "hoje"], [as("19:00").toISOString(), as("18:00").toISOString()], ["2020-01-01T00:00:00Z", as("18:00").toISOString()], [1, 2]]) {
+    igual(momentoDaContagem(c, e, as("18:00")), as("18:00"), `hora que não serve (${String(c)}, ${String(e)}): vale a da chegada`);
+  }
+
+  const mov = (itemId: string, quantidade: number, hora: string, resto: Partial<MovimentoRecente> = {}): MovimentoRecente => ({
+    itemId, quantidade, criadoEm: as(hora), acerto: false, osId: null, osIniciadaEm: null, ...resto,
+  });
+  const naOs = (inicio: string, osId = "os1") => ({ osId, osIniciadaEm: as(inicio) });
+  const momentos = new Map([["cabo", contou], ["mod", contou], ["mc4", contou], ["dps", contou]]);
+  const { mexeu, recontados } = mexeuDepoisDeContar(momentos, [
+    mov("cabo", 100, "16:00"),
+    mov("cabo", 30, "13:00"),
+    mov("cabo", -20, "17:00", naOs("15:00")),
+    mov("mod", -8, "17:00", naOs("08:00")),
+    mov("mc4", -6, "15:00", naOs("08:00")),
+    mov("mc4", 10, "17:00", naOs("08:00")),
+    mov("dps", 4, "15:00", { acerto: true }),
+    mov("outro", 9, "17:00"),
+  ]);
+  igual(mexeu.get("cabo"), 80, "conta a nota das 16h e a OS que começou depois da contagem; o de antes, não");
+  confere(!mexeu.has("mod"), "a OS que já estava em campo tinha levado o material antes de contar");
+  igual(mexeu.get("mc4"), 4, "o que essa OS devolveu depois volta para a prateleira");
+  igual([...recontados], ["dps"], "alguém contou depois: vale o número mais novo");
+  confere(!mexeu.has("outro"), "item que não foi contado não entra");
+  igual(ajustesDaContagem(m({ cabo: 50 }), m({ cabo: 126 }), mexeu), [{ itemId: "cabo", diferenca: 4 }], "50 contados + 80 que mexeram depois, contra 126 no saldo");
+  igual(ajustesDaContagem(m({ mod: 92 }), m({ mod: 92 }), mexeu), [], "8 módulos que saíram com a equipe não descontam duas vezes");
+
+  // ------------------------------------------------------- lista de materiais numa frase
+  const mat = (quantidade: number, unidade: string, nome: string) => ({ quantidade, unidade, nome });
+  igual(materiaisEmTexto([mat(2, "un", "Microinversor")]), "2 un de Microinversor", "um material");
+  igual(materiaisEmTexto([mat(2, "un", "Microinversor"), mat(8.5, "m", "Cabo"), mat(1, "un", "DPS")]), "2 un de Microinversor, 8,5 m de Cabo e 1 un de DPS", "três");
+  igual(materiaisEmTexto([mat(2, "un", "A"), mat(3, "un", "B"), mat(1, "un", "C"), mat(1, "un", "D")], 2), "2 un de A, 3 un de B e mais 2", "passando do que cabe");
 
   // ---------------------------------------------------------------- previsto do kit
   const doEstoque = [

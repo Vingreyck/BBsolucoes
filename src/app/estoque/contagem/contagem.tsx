@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ScanBarcode, Search, Trash2, X } from "lucide-react";
+import { Check, ScanBarcode, Search, Trash2, Truck, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 
@@ -15,6 +15,8 @@ export interface ItemDaContagem {
   saldo: number;
   codigo: string | null;
   ean: string | null;
+  /** Quanto está com as equipes: previsto de OS em atendimento, ainda não registrado. */
+  emCampo: number;
 }
 
 interface Contado {
@@ -22,13 +24,16 @@ interface Contado {
   contado: string;
   /** Código lido para um item que não tinha: vai ser gravado nele. */
   ean: string | null;
+  /** Quando foi contado: o que entrar ou sair depois disso não se perde ao fechar. */
+  em?: number;
 }
 
 interface Rascunho {
   idCliente: string;
   contados: Contado[];
+  /** Já foi mandada para o servidor, que pode ter aceitado ou não. */
+  enviada?: boolean;
 }
-
 
 function novoRascunho(): Rascunho {
   return { idCliente: crypto.randomUUID(), contados: [] };
@@ -51,10 +56,22 @@ function Enviar({ total }: { total: number }) {
  * para digitar o total. Código que nenhum item tem pede para escolher o item,
  * e fica gravado nele.
  *
- * O que foi contado fica guardado neste navegador até fechar: a contagem da
- * loja inteira pode levar a tarde.
+ * O que foi contado fica guardado neste navegador até o servidor aceitar: a
+ * contagem da loja inteira pode levar a tarde, e a sessão pode vencer no meio.
  */
-export function Contagem({ itens, usuarioId }: { itens: ItemDaContagem[]; usuarioId: string }) {
+export function Contagem({
+  itens,
+  usuarioId,
+  fechadas,
+  osEmCampo,
+}: {
+  itens: ItemDaContagem[];
+  usuarioId: string;
+  /** As contagens desta pessoa que o servidor já lançou: o rascunho delas não volta. */
+  fechadas: string[];
+  /** As OS em atendimento com material previsto que ninguém registrou ainda. */
+  osEmCampo: string[];
+}) {
   // Por pessoa: no computador da loja, a contagem de um não aparece para o outro.
   const CHAVE = `selebi-contagem-${usuarioId}`;
   const [rascunho, setRascunho] = useState<Rascunho | null>(null);
@@ -63,6 +80,7 @@ export function Contagem({ itens, usuarioId }: { itens: ItemDaContagem[]; usuari
   const [desconhecido, setDesconhecido] = useState<string | null>(null);
   const [ligarA, setLigarA] = useState("");
   const campoLeitura = useRef<HTMLInputElement>(null);
+  const campoEnviadoEm = useRef<HTMLInputElement>(null);
   const campos = useRef(new Map<string, HTMLInputElement>());
   const porId = useMemo(() => new Map(itens.map((i) => [i.id, i])), [itens]);
   const porNome = useMemo(() => new Map(itens.map((i) => [chaveDoNome(i.nome), i])), [itens]);
@@ -70,7 +88,8 @@ export function Contagem({ itens, usuarioId }: { itens: ItemDaContagem[]; usuari
   useEffect(() => {
     try {
       const salvo = JSON.parse(localStorage.getItem(CHAVE) ?? "null") as Rascunho | null;
-      setRascunho(salvo && Array.isArray(salvo.contados) && salvo.idCliente ? salvo : novoRascunho());
+      const vale = salvo && Array.isArray(salvo.contados) && salvo.idCliente && !fechadas.includes(salvo.idCliente);
+      setRascunho(vale ? salvo : novoRascunho());
     } catch {
       setRascunho(novoRascunho());
     }
@@ -89,14 +108,18 @@ export function Contagem({ itens, usuarioId }: { itens: ItemDaContagem[]; usuari
   // Itens apagados no meio da contagem saem da lista.
   const validos = contados.filter((c) => porId.has(c.itemId));
 
+  /** O que mudar depois de mandada é outra contagem: com o mesmo id, o servidor a daria por já lançada. */
+  function mexer(bloco: (contados: Contado[]) => Contado[]) {
+    setRascunho((r) => (r ? { idCliente: r.enviada ? crypto.randomUUID() : r.idCliente, contados: bloco(r.contados) } : r));
+  }
+
   function somar(itemId: string, ean: string | null, mais = 1) {
-    setRascunho((r) => {
-      if (!r) return r;
-      const ja = r.contados.find((c) => c.itemId === itemId);
-      const resto = r.contados.filter((c) => c.itemId !== itemId);
+    mexer((contados) => {
+      const ja = contados.find((c) => c.itemId === itemId);
+      const resto = contados.filter((c) => c.itemId !== itemId);
       const atual = ja ? Number(ja.contado.replace(",", ".")) || 0 : 0;
-      const novo: Contado = { itemId, contado: quantidadeLegivel(atual + mais).replace(/\./g, ""), ean: ja?.ean ?? ean };
-      return { ...r, contados: [novo, ...resto] };
+      const contado = quantidadeLegivel(atual + mais).replace(/\./g, "");
+      return [{ itemId, contado, ean: ja?.ean ?? ean, em: Date.now() }, ...resto];
     });
     // O campo da quantidade fica selecionado: dá para digitar o total direto.
     requestAnimationFrame(() => {
@@ -124,7 +147,12 @@ export function Contagem({ itens, usuarioId }: { itens: ItemDaContagem[]; usuari
   }
 
   function mudar(itemId: string, contado: string) {
-    setRascunho((r) => (r ? { ...r, contados: r.contados.map((c) => (c.itemId === itemId ? { ...c, contado } : c)) } : r));
+    mexer((contados) => contados.map((c) => (c.itemId === itemId ? { ...c, contado, em: Date.now() } : c)));
+  }
+
+  function aoMandar() {
+    if (campoEnviadoEm.current) campoEnviadoEm.current.value = new Date().toISOString();
+    setRascunho((r) => (r ? { ...r, enviada: true } : r));
   }
 
   function voltarAoLeitor() {
@@ -138,18 +166,37 @@ export function Contagem({ itens, usuarioId }: { itens: ItemDaContagem[]; usuari
   }).length;
 
   return (
-    <form action={lancarContagemAction} className="pilha" onSubmit={() => localStorage.removeItem(CHAVE)}>
+    <form action={lancarContagemAction} className="pilha" onSubmit={aoMandar}>
       <input type="hidden" name="idCliente" value={rascunho.idCliente} />
+      <input type="hidden" name="enviadoEm" ref={campoEnviadoEm} />
       <input
         type="hidden"
         name="contados"
-        value={JSON.stringify(validos.map((c) => ({ itemId: c.itemId, contado: c.contado, ean: c.ean })))}
+        value={JSON.stringify(
+          validos.map((c) => ({
+            itemId: c.itemId,
+            contado: c.contado,
+            ean: c.ean,
+            contadoEm: c.em ? new Date(c.em).toISOString() : undefined,
+          })),
+        )}
       />
       <datalist id="es-contagem-itens">
         {itens.map((i) => (
           <option key={i.id} value={i.nome} />
         ))}
       </datalist>
+
+      {osEmCampo.length > 0 && (
+        <p className="es-explica">
+          <Truck size={16} aria-hidden />
+          <span>
+            {osEmCampo.length === 1 ? `A OS ${osEmCampo[0]} está em campo` : `As OS ${osEmCampo.join(", ")} estão em campo`} com material
+            ainda não registrado. Os itens marcados com <strong>em campo</strong> devem ser contados depois que o técnico registrar o que
+            usou. Contados agora, eles saem do saldo duas vezes.
+          </span>
+        </p>
+      )}
 
       <div className="es-leitor">
         <span className="es-leitor-icone" aria-hidden>
@@ -249,6 +296,11 @@ export function Contagem({ itens, usuarioId }: { itens: ItemDaContagem[]; usuari
                       <div className="es-item">
                         <strong>{item.nome}</strong>
                         <span className="es-item-meta">
+                          {item.emCampo > 0 && (
+                            <span className="texto-atencao">
+                              {quantidadeLegivel(item.emCampo)} {item.unidade} em campo
+                            </span>
+                          )}
                           {(c.ean ?? item.ean) && <span>cód. barras {c.ean ?? item.ean}</span>}
                           {c.ean && !item.ean && <span>novo, será gravado</span>}
                         </span>
@@ -292,7 +344,7 @@ export function Contagem({ itens, usuarioId }: { itens: ItemDaContagem[]; usuari
                       <button
                         type="button"
                         className="es-remover"
-                        onClick={() => setRascunho((r) => (r ? { ...r, contados: r.contados.filter((x) => x.itemId !== c.itemId) } : r))}
+                        onClick={() => mexer((contados) => contados.filter((x) => x.itemId !== c.itemId))}
                         aria-label={`Tirar ${item.nome} da contagem`}
                         title="Tirar da contagem"
                       >

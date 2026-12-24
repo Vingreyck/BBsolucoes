@@ -18,7 +18,7 @@ import { avaliarVersao, lerMinimos } from "../app-movel/versao";
 import { lerDsn, montarEnvelope } from "../sistema/sentry";
 import { tipoReal } from "./tipo-arquivo";
 import { arquivoPendente, cabeNoDeposito, caminhoPendente } from "./deposito-local";
-import { verificarAnexosPendentes } from "../sistema/saude";
+import { verificarAnexosPendentes, verificarPush } from "../sistema/saude";
 import {
   diasEntre,
   faltaNoDossie,
@@ -32,6 +32,7 @@ import {
 import { ordenarFila, type LinhaCobranca } from "../documentos/fila-cobranca";
 import { descricaoDaOs, usinasParadas } from "./usina-parada";
 import { dataBr, datasIsoNoTexto, diaMesBr } from "../datas";
+import { noSingular } from "../app/formatar";
 import {
   acaoNaEsteira,
   faseDe,
@@ -60,6 +61,7 @@ import {
 } from "../proposta/calculo";
 import { diasDesde, pontosDaData, pontosDoNome, sugerirVendasParaUsina } from "../geracao/sugestao-dono";
 import { coordenadaValida, destinoDaOs, destinoEmTexto, linkDaRota } from "./destino";
+import { pontoDaVisitaAnterior, type RegistroComPonto } from "./visita-anterior";
 import { lerPremissas, premissasDoFormulario, SUGESTAO } from "../proposta/premissas";
 import {
   estruturaDaProposta,
@@ -83,8 +85,8 @@ import {
   resumirMes,
   ultimoMesFechado,
 } from "../geracao/relatorio-mensal";
-import { aparelhoMorreu, montarAssertiva, montarMensagem } from "../push/fcm";
-import { montarCorpoApns, montarJwtApns, tokenMorto } from "../push/apns";
+import { aparelhoMorreu, chaveDoFcm, montarAssertiva, montarMensagem } from "../push/fcm";
+import { chaveDoApns, montarCorpoApns, montarJwtApns, tokenMorto } from "../push/apns";
 import { quandoLegivel, textoDoAviso } from "../push/texto";
 import { generateKeyPairSync, randomBytes, scryptSync, verify } from "node:crypto";
 import { conferirSenha, custoDoHash, gerarHash, gerarSenhaProvisoria, HASH_FANTASMA, verificarSenha } from "../auth/senha";
@@ -603,6 +605,9 @@ async function testarRetrace() {
   const apns = JSON.parse(montarCorpoApns({ titulo: "Nova ordem de serviço", corpo: "#0042", dados: { osId: "x", motivo: "atribuida" } }));
   confere(apns.aps.alert.title === "Nova ordem de serviço" && apns.osId === "x" && apns.aps.sound === "default", "corpo do APNs: texto em aps, osId ao lado");
   confere(tokenMorto(410, "Unregistered") && tokenMorto(400, "BadDeviceToken") && !tokenMorto(500, undefined), "410 e BadDeviceToken apagam o token");
+  igual([chaveDoApns(403, "InvalidProviderToken"), chaveDoApns(400, "TopicDisallowed")].join(), "recusada,recusada", "chave apagada, ou de outro app: recusada");
+  igual([chaveDoApns(400, "BadDeviceToken"), chaveDoApns(410, "Unregistered"), chaveDoApns(200, undefined)].join(), "ok,ok,ok", "aparelho que não existe não é defeito da chave");
+  igual([chaveDoApns(0, undefined), chaveDoApns(429, "TooManyRequests"), chaveDoApns(503, "Shutdown")].join(), "sem_resposta,sem_resposta,sem_resposta", "Apple fora do ar não é defeito da chave");
 }
 
 // --- Push (FCM sem SDK) -------------------------------------------------------------
@@ -620,6 +625,15 @@ async function testarRetrace() {
   confere(aparelhoMorreu('{"error":{"message":"The registration token is not a valid FCM registration token","status":"INVALID_ARGUMENT"}}'), "token que não existe: sai da lista");
   confere(!aparelhoMorreu('{"error":{"message":"Invalid value at message.data","status":"INVALID_ARGUMENT"}}'), "mensagem mal montada não apaga o celular de ninguém");
   confere(!aparelhoMorreu('{"error":{"code":404,"status":"NOT_FOUND"}}'), "projeto errado na chave não apaga o celular de ninguém");
+  igual([chaveDoFcm(401, ""), chaveDoFcm(403, ""), chaveDoFcm(404, '{"error":{"status":"NOT_FOUND"}}')].join(), "recusada,recusada,recusada", "chave sem permissão, ou de outro projeto: recusada");
+  igual([chaveDoFcm(200, "{}"), chaveDoFcm(404, '{"details":[{"errorCode":"UNREGISTERED"}]}'), chaveDoFcm(400, "")].join(), "ok,ok,ok", "app desinstalado não é defeito da chave");
+  igual([chaveDoFcm(429, ""), chaveDoFcm(503, "")].join(), "sem_resposta,sem_resposta", "Google fora do ar não é defeito da chave");
+  const chaves = (android: Parameters<typeof verificarPush>[0]["android"], iphone: typeof android) => verificarPush({ android, iphone });
+  igual(chaves("recusada", "ok")?.detalhe, "a Google recusou a chave do Android", "diz qual celular parou de tocar");
+  igual(chaves("sem_chave", "recusada")?.detalhe, "a Apple recusou a chave do iPhone; não configurado para o Android (falta a chave no servidor)", "o que quebrou vem antes do que falta");
+  confere(chaves("sem_chave", "sem_aparelho")!.detalhe.startsWith("não configurado"), "chave que falta lembra uma vez por semana, como o resto do que não foi configurado");
+  confere(chaves("sem_resposta", "ok") === null && chaves("recusada", "sem_resposta")!.ok === false, "sem resposta não diz nada, mas não esconde a outra que quebrou");
+  confere(chaves("ok", "sem_aparelho")!.ok && chaves("sem_aparelho", "sem_aparelho")!.ok, "chave em dia, ou ninguém com o app: nada a avisar");
   confere(msg.token === "tok" && msg.android.priority === "HIGH" && msg.data.osId === "x", "mensagem FCM: token, prioridade alta e dados");
   const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwt = montarAssertiva({ client_email: "a@b.iam", private_key: privateKey.export({ type: "pkcs8", format: "pem" }).toString() }, 1_700_000_000_000);
@@ -975,6 +989,11 @@ igual(rotuloDoTempo(0), "hoje", "rótulo de hoje");
 igual(rotuloDoTempo(12), "12 d", "rótulo curto do cartão");
 igual(fraseDoTempo(1), "há 1 dia", "frase no singular");
 igual(fraseDoTempo(12), "há 12 dias", "frase no plural");
+igual(
+  ["ordens", "itens", "entradas", "dossiês", "contas", "avisos", "usinas com alerta", "OS"].map((r) => noSingular(r)).join(", "),
+  "ordem, item, entrada, dossiê, conta, aviso, usina com alerta, OS",
+  "o rótulo da lista com um só",
+);
 
 
 // --- Distribuidora pela cidade (Sergipe tem Energisa e Sulgipe) -----------------------
@@ -1186,6 +1205,154 @@ testarPropostaCompleta(confere, igual);
   confere(link.startsWith("https://www.google.com/maps/dir/?api=1&destination="), "o link é de rota (dir), não de busca (search)");
   confere(link.includes("travelmode=driving") && link.includes("Itabaiana%2C%20SE"), "de carro, com o destino codificado");
   igual(linkDaRota(null), null, "sem destino, sem link");
+}
+
+// --- O lugar do cliente, pela visita anterior (a pergunta "Chegou no cliente?" e a Rota) ------
+{
+  const CASA = { latitude: -10.68, longitude: -37.42 };
+  const ESCRITORIO = { latitude: -10.91, longitude: -37.07 };
+  const ESTRADA = { latitude: -10.8, longitude: -37.25 };
+  type Ponto = typeof CASA;
+  /** A tantos metros ao norte. */
+  const aoLado = (p: Ponto, metros: number): Ponto => ({ ...p, latitude: p.latitude + metros / 111_195 });
+  const registro = (
+    ordemId: string,
+    tipo: RegistroComPonto["tipo"],
+    p: Ponto,
+    dia: number,
+    extra: Partial<RegistroComPonto> = {},
+  ): RegistroComPonto => ({
+    ordemId,
+    clienteId: "c1",
+    usinaId: null,
+    projetoId: "p1",
+    tipo,
+    latitude: p.latitude.toFixed(7),
+    longitude: p.longitude.toFixed(7),
+    precisaoM: tipo === "foto" ? null : 12,
+    quando: new Date(Date.UTC(2026, 11, dia, 12)),
+    ...extra,
+  });
+  const alvo = { clienteId: "c1", usinaId: null, projetoId: "p1" };
+  const texto = (p: Ponto | null) => p && `${p.latitude},${p.longitude}`;
+  const lugar = (de: Parameters<typeof pontoDaVisitaAnterior>[0], registros: RegistroComPonto[]) =>
+    texto(pontoDaVisitaAnterior(de, registros));
+  const NA_CASA = texto(CASA);
+
+  const vistoria = [registro("v", "saida", ESCRITORIO, 1), registro("v", "chegada", CASA, 1)];
+  igual(lugar(alvo, vistoria), NA_CASA, "da vistoria para a instalação: vale o lugar do Cheguei");
+  igual(lugar(alvo, []), null, "primeira visita: não há lugar");
+  igual(lugar({ ...alvo, clienteId: "c2" }, vistoria), null, "a visita a outro cliente não serve");
+
+  // As fotos mandam: são tiradas na hora, no lugar.
+  const naEstrada = [
+    registro("v", "chegada", ESTRADA, 1),
+    registro("v", "foto", CASA, 1),
+    registro("v", "foto", aoLado(CASA, 40), 1),
+  ];
+  igual(lugar(alvo, naEstrada), NA_CASA, "Cheguei tocado na estrada: vale onde as fotos foram tiradas");
+  igual(
+    lugar(alvo, [registro("v", "chegada", CASA, 1), registro("v", "foto", CASA, 1), registro("v", "foto", ESCRITORIO, 2)]),
+    NA_CASA,
+    "uma foto feita depois, no escritório, não muda o lugar",
+  );
+  igual(
+    lugar(alvo, [registro("v", "chegada", ESTRADA, 1), registro("v", "foto", CASA, 1, { quando: new Date(Date.UTC(2026, 11, 1, 13)) })]),
+    NA_CASA,
+    "uma foto só já corrige o Cheguei, que veio antes dela",
+  );
+
+  // Sem foto, saída e chegada no mesmo lugar podem ter sido tocadas no escritório.
+  const doEscritorio = [registro("v", "saida", ESCRITORIO, 1), registro("v", "chegada", aoLado(ESCRITORIO, 60), 1)];
+  igual(lugar(alvo, doEscritorio), null, "saiu e chegou sem sair do lugar, e sem foto: não diz nada");
+  igual(
+    lugar(alvo, [registro("v", "saida", CASA, 1), registro("v", "chegada", CASA, 1), registro("v", "foto", CASA, 1)]),
+    NA_CASA,
+    "com foto diz: ele só lembrou do app quando já estava lá",
+  );
+  igual(
+    lugar(alvo, [...vistoria, ...doEscritorio.map((r) => ({ ...r, ordemId: "i", quando: new Date(Date.UTC(2026, 11, 9)) }))]),
+    NA_CASA,
+    "a visita que não diz nada não apaga a que disse",
+  );
+
+  // Leitura que não presta.
+  igual(lugar(alvo, [registro("v", "chegada", CASA, 1, { precisaoM: 900 })]), null, "900 m de erro não é lugar");
+  igual(lugar(alvo, [registro("v", "chegada", CASA, 1, { precisaoM: null })]), NA_CASA, "sem dizer a precisão, vale");
+  igual(lugar(alvo, [registro("v", "chegada", { latitude: 0, longitude: 0 }, 1)]), null, "0,0 não é lugar");
+  igual(lugar(alvo, [registro("v", "chegada", CASA, 1, { latitude: null })]), null, "coordenada pela metade não é lugar");
+
+  // Qual visita vale: a mais certa e, entre iguais, a mais nova.
+  const SITIO = { latitude: -10.3, longitude: -37.9 };
+  igual(
+    lugar(alvo, [registro("a", "chegada", SITIO, 1), registro("b", "chegada", CASA, 5)]),
+    NA_CASA,
+    "entre duas visitas da mesma venda, a mais nova",
+  );
+  igual(
+    lugar(alvo, [registro("a", "chegada", CASA, 1), registro("b", "chegada", SITIO, 5, { projetoId: "p2" })]),
+    NA_CASA,
+    "a da mesma venda ganha da mais nova de outra venda",
+  );
+  igual(
+    lugar({ ...alvo, projetoId: null }, [registro("a", "chegada", CASA, 1)]),
+    NA_CASA,
+    "sem saber a venda, serve a visita ao mesmo cliente",
+  );
+  const comUsina = { clienteId: "c1", usinaId: "u1", projetoId: null };
+  igual(
+    lugar(comUsina, [registro("a", "chegada", CASA, 1, { usinaId: "u1" }), registro("b", "chegada", SITIO, 5, { usinaId: "u2" })]),
+    NA_CASA,
+    "cliente com casa e sítio: vale a visita à mesma usina",
+  );
+  igual(lugar(comUsina, [registro("b", "chegada", SITIO, 5, { usinaId: "u2" })]), null, "a visita só à outra usina não serve");
+
+  // A Rota pede prova: ponto errado na pergunta incomoda, na rota manda a pessoa ao lugar errado.
+  const rota = (de: Parameters<typeof pontoDaVisitaAnterior>[0], registros: RegistroComPonto[]) =>
+    pontoDaVisitaAnterior(de, registros)?.valeParaRota;
+  const comProva = [registro("v", "chegada", CASA, 1), registro("v", "foto", aoLado(CASA, 150), 1)];
+  igual(rota(alvo, comProva), true, "Cheguei e foto no mesmo lugar: a Rota pode ir por ali");
+  igual(rota(alvo, vistoria), false, "só o Cheguei, sem foto: a Rota vai pelo endereço");
+  igual(rota(alvo, naEstrada), false, "as fotos longe do Cheguei: a Rota vai pelo endereço");
+  igual(
+    rota(alvo, [registro("v", "chegada", CASA, 1), registro("v", "foto", aoLado(CASA, 260), 1), registro("v", "foto", aoLado(CASA, 260), 1)]),
+    false,
+    "foto a 260 m não é no mesmo lugar",
+  );
+  igual(
+    rota(alvo, [registro("v", "chegada", CASA, 1, { precisaoM: 900 }), registro("v", "foto", CASA, 1)]),
+    false,
+    "Cheguei com 900 m de erro não prova nada",
+  );
+  const deOutraVenda = comProva.map((r) => ({ ...r, projetoId: "p2" }));
+  igual(rota(alvo, deOutraVenda), false, "a visita de outra venda serve para a pergunta, e não para a Rota");
+  igual(rota({ ...alvo, projetoId: null }, comProva), false, "OS sem venda nem usina: a Rota vai pelo endereço");
+  igual(
+    rota(comUsina, comProva.map((r) => ({ ...r, usinaId: "u1", projetoId: null }))),
+    true,
+    "a mesma usina basta, sem venda",
+  );
+  const maisNovaSemProva = registro("n", "chegada", ESTRADA, 9);
+  igual(lugar(alvo, [...comProva, maisNovaSemProva]), NA_CASA, "a visita com prova ganha da mais nova sem prova");
+  igual(rota(alvo, [...comProva, maisNovaSemProva]), true, "e a Rota segue por ela");
+  igual(
+    lugar(alvo, [...comProva.map((r) => ({ ...r, projetoId: "p2" })), registro("n", "chegada", SITIO, 1)]),
+    texto(SITIO),
+    "mas a da mesma venda ganha da comprovada de outra",
+  );
+
+  // O destino: a usina, a visita com prova, o endereço.
+  const endereco = { logradouro: "Povoado Carrilho", numero: "S/N", bairro: null, cidade: "Itabaiana", uf: "SE", cep: null };
+  const visita = { ...CASA, valeParaRota: true };
+  igual(destinoDaOs(endereco, { latitude: "-10.9115000", longitude: "-37.0514000" }, visita), "-10.9115,-37.0514", "a usina que diz onde fica ganha da visita");
+  igual(destinoDaOs(endereco, null, visita), NA_CASA, "sem usina, a Rota vai ao lugar da visita");
+  igual(destinoDaOs(endereco, { latitude: "0", longitude: "0" }, visita), NA_CASA, "usina zerada pelo portal também");
+  igual(
+    destinoDaOs(endereco, null, { ...visita, valeParaRota: false }),
+    "Povoado Carrilho, Itabaiana, SE, Brasil",
+    "visita sem prova: a Rota vai pelo endereço",
+  );
+  igual(destinoDaOs({ ...endereco, logradouro: null, cidade: null }, null, visita), NA_CASA, "cliente sem endereço ganha a Rota");
 }
 
 // --- Datas na tela: dd/mm/aaaa, nunca AAAA-MM-DD ----------------------------------------

@@ -731,17 +731,88 @@ export function ehMotivoSaida(m: unknown): m is MotivoSaida {
 
 // ------------------------------------------------------------------ contagem
 
+/** Diferença maior que esta entre contar e enviar é relógio errado, e não atraso. */
+const CONTAGEM_MAIS_VELHA = 30 * 24 * 3_600_000;
+
 /**
- * O que lançar para o saldo de cada item contado virar o número contado. Item
- * não contado não entra (contar a loja aos poucos não zera o resto).
+ * Quando o item foi contado, no relógio do servidor. Quem conta manda a hora do
+ * aparelho ao contar e ao enviar, e só a diferença entre as duas vale: um celular
+ * com a hora errada não estraga o saldo. Sem as duas, vale a hora em que chegou.
  */
-export function ajustesDaContagem(contados: Map<string, number>, saldos: Map<string, number>): { itemId: string; diferenca: number }[] {
+export function momentoDaContagem(contadoEm: unknown, enviadoEm: unknown, agora: Date): Date {
+  const ms = (t: unknown) => (typeof t === "string" ? Date.parse(t) : NaN);
+  const atraso = ms(enviadoEm) - ms(contadoEm);
+  return atraso > 0 && atraso <= CONTAGEM_MAIS_VELHA ? new Date(agora.getTime() - atraso) : agora;
+}
+
+/** Um lançamento do livro que pode ser mais novo que a contagem. */
+export interface MovimentoRecente {
+  itemId: string;
+  quantidade: number;
+  criadoEm: Date;
+  /** Acerto para um número contado: outra contagem, ou o ajuste na ficha do item. */
+  acerto: boolean;
+  /** A OS que usou o material, e quando o atendimento dela começou. */
+  osId: string | null;
+  osIniciadaEm: Date | null;
+}
+
+/**
+ * O que aconteceu com cada item depois de contado. A contagem das 14h que só chega
+ * às 18h não pode apagar a nota que entrou às 16h.
+ *
+ * - `mexeu`: quanto entrou ou saiu. O material da OS que já estava em atendimento
+ *   na hora da contagem não conta, porque tinha saído da loja antes: quem contou já
+ *   não o viu na prateleira. O que essa OS devolveu depois conta.
+ * - `recontados`: os itens que alguém contou mais tarde. Vale o número mais novo.
+ */
+export function mexeuDepoisDeContar(
+  momentos: Map<string, Date>,
+  movimentos: MovimentoRecente[],
+): { mexeu: Map<string, number>; recontados: Set<string> } {
+  const mexeu = new Map<string, number>();
+  const recontados = new Set<string>();
+  const comEquipe = new Map<string, { itemId: string; total: number }>();
+  const somar = (itemId: string, q: number) => mexeu.set(itemId, arredondar((mexeu.get(itemId) ?? 0) + q));
+  for (const m of movimentos) {
+    const contadoEm = momentos.get(m.itemId);
+    if (!contadoEm || m.criadoEm <= contadoEm) continue;
+    if (m.acerto) {
+      recontados.add(m.itemId);
+    } else if (m.osId && m.osIniciadaEm && m.osIniciadaEm <= contadoEm) {
+      const chave = `${m.osId} ${m.itemId}`;
+      comEquipe.set(chave, { itemId: m.itemId, total: (comEquipe.get(chave)?.total ?? 0) + m.quantidade });
+    } else {
+      somar(m.itemId, m.quantidade);
+    }
+  }
+  for (const { itemId, total } of comEquipe.values()) if (total > 0) somar(itemId, total);
+  return { mexeu, recontados };
+}
+
+/**
+ * O que lançar para o saldo de cada item contado virar o número contado, mais o
+ * que mexeu depois. Item não contado não entra (contar a loja aos poucos não zera
+ * o resto).
+ */
+export function ajustesDaContagem(
+  contados: Map<string, number>,
+  saldos: Map<string, number>,
+  depois: Map<string, number> = new Map(),
+): { itemId: string; diferenca: number }[] {
   const saida: { itemId: string; diferenca: number }[] = [];
   for (const [itemId, contado] of contados) {
-    const diferenca = arredondar(arredondar(contado) - (saldos.get(itemId) ?? 0));
+    const diferenca = arredondar(arredondar(contado) + (depois.get(itemId) ?? 0) - (saldos.get(itemId) ?? 0));
     if (Math.abs(diferenca) >= 0.0005) saida.push({ itemId, diferenca });
   }
   return saida;
+}
+
+/** "2 un de Microinversor e 8 m de Cabo 6 mm"; passando de três, "e mais 2". */
+export function materiaisEmTexto(linhas: { nome: string; unidade: string; quantidade: number }[], cabem = 3): string {
+  const textos = linhas.map((l) => `${quantidadeLegivel(l.quantidade)} ${l.unidade} de ${l.nome}`);
+  if (textos.length > cabem) return `${textos.slice(0, cabem).join(", ")} e mais ${textos.length - cabem}`;
+  return textos.length < 2 ? textos.join("") : `${textos.slice(0, -1).join(", ")} e ${textos[textos.length - 1]}`;
 }
 
 // ------------------------------------------------------------------ previsto da OS

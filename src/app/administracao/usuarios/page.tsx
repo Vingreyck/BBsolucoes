@@ -88,8 +88,8 @@ export default async function Usuarios({
         }
         meta={
           <>
-            <span>{ativos.length} ativas</span>
-            {desativados.length > 0 && <span>{desativados.length} desativadas</span>}
+            <span>{ativos.length} {ativos.length === 1 ? "ativa" : "ativas"}</span>
+            {desativados.length > 0 && <span>{desativados.length} {desativados.length === 1 ? "desativada" : "desativadas"}</span>}
           </>
         }
         acoes={<NovaConta />}

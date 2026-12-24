@@ -182,7 +182,7 @@ export default async function SemDono() {
       </details>
 
       {instalacoes.length > 0 && (
-        <div className="pagina-corpo">
+        <div className="pagina-corpo pagina-corpo-topo">
           <Cartao
             titulo="Instaladas e ainda sem usina no portal"
             icone={<Hourglass size={16} />}
@@ -209,7 +209,11 @@ export default async function SemDono() {
         </div>
       )}
 
-      {linhas.length > 0 && <TabelaSemDono usinas={linhas} clientes={todosOsClientes} />}
+      {linhas.length > 0 && (
+        <div className="pagina-corpo">
+          <TabelaSemDono usinas={linhas} clientes={todosOsClientes} />
+        </div>
+      )}
     </main>
   );
 }

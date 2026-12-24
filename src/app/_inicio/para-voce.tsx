@@ -12,6 +12,7 @@ import {
   Hourglass,
   MessageCircle,
   PackageCheck,
+  PackageX,
   Receipt,
   Scale,
   ShoppingCart,
@@ -37,6 +38,7 @@ const ICONE: Record<Assunto, LucideIcon> = {
   acesso: UserPlus,
   compra: ShoppingCart,
   separar: PackageCheck,
+  material: PackageX,
   nota: Receipt,
   saldo: Scale,
 };

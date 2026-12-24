@@ -3,6 +3,7 @@ import Link from "next/link";
 
 import { exigirAtorWeb } from "@/os/acesso";
 import { ABAS, contarPorStatus, ehAba, listarOs, responsaveisPossiveis, type OsDaLista } from "@/os/consultas";
+import { nomeCurto } from "@/os/mensagem-visita";
 import { formatarInstante, formatarRelogio, relogioAgora } from "@/os/relogio";
 import { encerrada, numeroOs, PRIORIDADE_ROTULO, STATUS_ROTULO, TIPO_ROTULO, type TipoOs } from "@/os/tipos";
 
@@ -188,7 +189,7 @@ export default async function ListaOs({
                     <th>Quando</th>
                     <th>Responsável</th>
                     <th>Checklist</th>
-                    <th>Venda</th>
+                    <th className="col-larga">Venda</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -210,7 +211,7 @@ export default async function ListaOs({
                             <small>{o.cliente.cidade ?? "—"}</small>
                           </Link>
                         </td>
-                        <td>
+                        <td className="quebra">
                           {TIPO_ROTULO[o.tipo] ?? o.tipo}
                           {(o.prioridade === "alta" || o.prioridade === "urgente") && (
                             <>
@@ -222,17 +223,17 @@ export default async function ListaOs({
                         <td>
                           <span className={`pilula st-${o.status}`}>{STATUS_ROTULO[o.status] ?? o.status}</span>
                         </td>
-                        <td className={vencida ? "ruim" : ""}>
-                          {q.texto}
+                        <td className={vencida ? "ruim quebra" : "quebra"}>
+                          <span className="nao-quebra">{q.texto}</span>
                           {vencida ? " · atrasada" : ""}
                         </td>
                         <td>
                           {o.responsavel ? (
-                            <span className="meta-pessoa">
+                            <span className="meta-pessoa" title={o.responsavel.nome}>
                               <span className="avatar-mini" aria-hidden>
                                 {iniciais(o.responsavel.nome)}
                               </span>
-                              {o.responsavel.nome}
+                              {nomeCurto(o.responsavel.nome)}
                             </span>
                           ) : (
                             <span className="texto-perigo">sem responsável</span>
@@ -252,7 +253,7 @@ export default async function ListaOs({
                             <span className="fraco">—</span>
                           )}
                         </td>
-                        <td className={o.projeto ? "" : "fraco"}>
+                        <td className={o.projeto ? "col-larga quebra" : "col-larga fraco"}>
                           {o.projeto ? <Link href={`/projeto/${o.projeto.id}`}>{o.projeto.titulo}</Link> : "—"}
                         </td>
                       </tr>

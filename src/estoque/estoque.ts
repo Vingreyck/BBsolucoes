@@ -1,18 +1,22 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 
 import { db, schema } from "@/db";
 import type { LinhaDaEntrada, ModoDaEntrada } from "@/db/schema/estoque";
 import { driveConfigurado, enviarArquivo, garantirPasta, moverParaLixeira } from "@/documentos/drive";
 import { limparNome } from "@/documentos/pastas";
+import { formatarInstante } from "@/os/relogio";
 
 import {
   ajustesDaContagem,
   arredondar,
   chaveDoNome,
   eanValido,
+  mexeuDepoisDeContar,
+  momentoDaContagem,
   MOTIVOS_SAIDA,
   normalizarUnidade,
   numeroBr,
+  quantidadeLegivel,
   quantidadeValida,
   type MotivoSaida,
 } from "./regras";
@@ -760,25 +764,77 @@ export interface NovaContagem {
   observacao?: string | null;
   /** Id gerado no celular: o reenvio da fila não lança duas vezes. */
   idCliente?: string | null;
-  linhas: { itemId: string; contado: unknown; ean?: string | null }[];
+  /** A hora do aparelho ao enviar, para acertar o `contadoEm` das linhas. */
+  enviadoEm?: unknown;
+  linhas: { itemId: string; contado: unknown; ean?: string | null; contadoEm?: unknown }[];
+}
+
+/** A hora no relógio que carimba o livro. O do site pode estar atrás, e o que acabou de sair pareceria mais novo que a contagem. */
+async function relogioDoBanco(): Promise<Date> {
+  const [{ ms }] = await db.execute<{ ms: number }>(sql`select extract(epoch from clock_timestamp())::float8 * 1000 as ms`);
+  return new Date(ms);
+}
+
+/** O que aconteceu com cada item depois da hora em que foi contado. */
+async function mexidoDesde(tx: Transacao, momentos: Map<string, Date>) {
+  const desde = new Date(Math.min(...[...momentos.values()].map((d) => d.getTime())));
+  const linhas = await tx
+    .select({
+      itemId: schema.movimentoEstoque.itemId,
+      quantidade: schema.movimentoEstoque.quantidade,
+      criadoEm: schema.movimentoEstoque.criadoEm,
+      motivo: schema.movimentoEstoque.motivo,
+      osId: schema.movimentoEstoque.ordemServicoId,
+      osIniciadaEm: schema.ordemServico.iniciadaEm,
+    })
+    .from(schema.movimentoEstoque)
+    .leftJoin(schema.ordemServico, eq(schema.ordemServico.id, schema.movimentoEstoque.ordemServicoId))
+    .where(and(inArray(schema.movimentoEstoque.itemId, [...momentos.keys()]), gt(schema.movimentoEstoque.criadoEm, desde)));
+  return mexeuDepoisDeContar(
+    momentos,
+    linhas.map((l) => ({ ...l, quantidade: Number(l.quantidade), acerto: l.motivo === "ajuste" })),
+  );
+}
+
+/** As últimas contagens que a pessoa fechou: o navegador esquece o rascunho delas. */
+export async function contagensFechadas(empresaId: string, usuarioId: string): Promise<string[]> {
+  const linhas = await db
+    .select({ idCliente: schema.contagemEstoque.idCliente })
+    .from(schema.contagemEstoque)
+    .where(
+      and(
+        eq(schema.contagemEstoque.empresaId, empresaId),
+        eq(schema.contagemEstoque.criadoPor, usuarioId),
+        isNotNull(schema.contagemEstoque.idCliente),
+      ),
+    )
+    .orderBy(desc(schema.contagemEstoque.criadoEm))
+    .limit(30);
+  return linhas.flatMap((l) => (l.idCliente ? [l.idCliente] : []));
 }
 
 /**
- * Fecha uma contagem: o saldo de cada item contado passa a ser o número
- * contado (a diferença vira ajuste no livro). O que não foi contado fica
- * como está. Código de barras lido na contagem fica gravado no item.
+ * Fecha uma contagem: o saldo de cada item contado passa a ser o número contado
+ * (a diferença vira ajuste no livro), mais o que entrou ou saiu depois de contado:
+ * a contagem pode levar a tarde, e a do celular pode chegar horas depois. Se alguém
+ * contou o item mais tarde, vale o número mais novo. O que não foi contado fica como
+ * está. Código de barras lido na contagem fica gravado no item.
+ *
+ * `mantidos`: em quantos itens o que aconteceu depois de contado foi mantido.
  */
 export async function lancarContagem(
   quem: QuemLanca,
   nova: NovaContagem,
-): Promise<{ contagemId: string; itens: number; ajustes: number; repetida: boolean }> {
+): Promise<{ contagemId: string; itens: number; ajustes: number; mantidos: number; repetida: boolean }> {
   if (nova.idCliente) {
     const ja = await db.query.contagemEstoque.findFirst({
       where: and(eq(schema.contagemEstoque.empresaId, quem.empresaId), eq(schema.contagemEstoque.idCliente, nova.idCliente)),
     });
-    if (ja) return { contagemId: ja.id, itens: ja.itens, ajustes: ja.ajustes, repetida: true };
+    if (ja) return { contagemId: ja.id, itens: ja.itens, ajustes: ja.ajustes, mantidos: 0, repetida: true };
   }
+  const agora = await relogioDoBanco();
   const contados = new Map<string, number>();
+  const momentos = new Map<string, Date>();
   const eans = new Map<string, string>();
   for (const l of nova.linhas) {
     const n = numeroSolto(l.contado);
@@ -786,6 +842,8 @@ export async function lancarContagem(
     if (n < 0 || n > 1_000_000) throw new ErroEstoque("Quantidade contada inválida (zero ou mais).");
     // O mesmo item contado em dois lugares da loja soma.
     contados.set(l.itemId, arredondar((contados.get(l.itemId) ?? 0) + n));
+    const momento = momentoDaContagem(l.contadoEm, nova.enviadoEm, agora);
+    if (momento > (momentos.get(l.itemId) ?? new Date(0))) momentos.set(l.itemId, momento);
     const ean = eanValido(l.ean);
     if (ean) eans.set(l.itemId, ean);
   }
@@ -800,7 +858,9 @@ export async function lancarContagem(
       });
       if (existentes.length !== ids.length) throw new ErroEstoque("Um dos itens contados não existe mais.");
       const saldos = await saldosTravados(tx, quem.empresaId, ids);
-      const ajustes = ajustesDaContagem(contados, saldos);
+      const { mexeu, recontados } = await mexidoDesde(tx, momentos);
+      const ajustes = ajustesDaContagem(contados, saldos, mexeu).filter((a) => !recontados.has(a.itemId));
+      const observacao = nova.observacao?.trim() ? `Contagem · ${nova.observacao.trim().slice(0, 200)}` : "Contagem de inventário";
       const [contagem] = await tx
         .insert(schema.contagemEstoque)
         .values({
@@ -821,7 +881,10 @@ export async function lancarContagem(
             quantidade: String(a.diferenca),
             motivo: "ajuste",
             contagemId: contagem.id,
-            observacao: nova.observacao?.trim() ? `Contagem · ${nova.observacao.trim().slice(0, 200)}` : "Contagem de inventário",
+            // Sem a explicação, quem contou 50 e lê 46 no histórico acha que o sistema errou.
+            observacao: mexeu.get(a.itemId)
+              ? `${observacao} (${quantidadeLegivel(contados.get(a.itemId))} em ${formatarInstante(momentos.get(a.itemId)!, false)}; o que mexeu depois foi mantido)`
+              : observacao,
             usuarioId: quem.id,
             origem: nova.origem,
           })),
@@ -835,7 +898,8 @@ export async function lancarContagem(
         });
         if (!outro) await tx.update(schema.itemEstoque).set({ ean }).where(eq(schema.itemEstoque.id, itemId));
       }
-      return { contagemId: contagem.id, itens: contados.size, ajustes: ajustes.length, repetida: false };
+      const mantidos = new Set([...recontados, ...[...mexeu].filter(([, q]) => q !== 0).map(([itemId]) => itemId)]).size;
+      return { contagemId: contagem.id, itens: contados.size, ajustes: ajustes.length, mantidos, repetida: false };
     });
   } catch (e) {
     const err = e as { code?: string; cause?: { code?: string } };
@@ -843,7 +907,7 @@ export async function lancarContagem(
       const ja = await db.query.contagemEstoque.findFirst({
         where: and(eq(schema.contagemEstoque.empresaId, quem.empresaId), eq(schema.contagemEstoque.idCliente, nova.idCliente)),
       });
-      if (ja) return { contagemId: ja.id, itens: ja.itens, ajustes: ja.ajustes, repetida: true };
+      if (ja) return { contagemId: ja.id, itens: ja.itens, ajustes: ja.ajustes, mantidos: 0, repetida: true };
     }
     throw e;
   }

@@ -115,7 +115,7 @@ export default async function Energisa({ searchParams }: { searchParams: Promise
         }
       />
 
-      <div className="pagina-corpo pilha">
+      <div className="pagina-corpo pagina-corpo-topo pilha">
         <Cartao titulo="Atualizar pela Energisa" icone={<RefreshCw size={16} />} destaque={!atualizadoHoje || deslogado}>
           {ultima?.mensagem && <p className={deslogado ? undefined : "fraco"}>{ultima.mensagem}</p>}
           <p>
@@ -144,7 +144,7 @@ export default async function Energisa({ searchParams }: { searchParams: Promise
               (CPF e código do SMS) e deixe a aba aberta — pode fixar a aba.
             </li>
           </ol>
-          <details className="como-ler">
+          <details className="como-ler como-ler-solto">
             <summary>Sem a extensão: o favorito &quot;Enviar ao Selebi&quot;</summary>
             <div>
               <p>
@@ -156,7 +156,7 @@ export default async function Energisa({ searchParams }: { searchParams: Promise
           </details>
         </Cartao>
 
-        <details className="como-ler">
+        <details className="como-ler como-ler-solto">
           <summary>
             <Info size={15} aria-hidden /> Como funciona
           </summary>

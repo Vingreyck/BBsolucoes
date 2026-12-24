@@ -171,8 +171,9 @@ export default async function Documentos({
       pasta: p.documentos.find((d) => d.linkDrive)?.linkDrive ?? null,
     };
   });
-  // Ordem de arquivo: pelo nome, como as pastas do Drive.
-  linhas.sort((a, b) => a.projeto.titulo.localeCompare(b.projeto.titulo, "pt-BR"));
+  // Ordem de arquivo: pelo nome do cliente, como as pastas do Drive. O título do projeto
+  // novo é "3,76 kWp · Itabaiana", que sozinho não diz de quem é.
+  linhas.sort((a, b) => deQuem(a.projeto).localeCompare(deQuem(b.projeto), "pt-BR") || a.projeto.titulo.localeCompare(b.projeto.titulo, "pt-BR"));
 
   const alvo = semAcento(busca.trim());
 
@@ -372,12 +373,8 @@ export default async function Documentos({
                       <tr key={projeto.id}>
                         <td>
                           <a className="celula-dupla" href={`/documentos/${projeto.id}`}>
-                            <strong>{projeto.titulo}</strong>
-                            <small>
-                              {[projeto.cliente?.cidade, projeto.situacao === "concluido" ? "concluído" : null]
-                                .filter(Boolean)
-                                .join(" · ") || "sem cidade"}
-                            </small>
+                            <strong>{deQuem(projeto)}</strong>
+                            <small>{apoioDoDossie(projeto)}</small>
                           </a>
                         </td>
                         <td className="fraco">{projeto.etapa.nome}</td>
@@ -407,7 +404,7 @@ export default async function Documentos({
                               target="_blank"
                               rel="noreferrer"
                               title="Abrir a pasta no Drive"
-                              aria-label={`Abrir a pasta de ${projeto.titulo} no Drive`}
+                              aria-label={`Abrir a pasta de ${deQuem(projeto)} no Drive`}
                             >
                               <ExternalLink size={15} aria-hidden />
                             </a>
@@ -453,6 +450,23 @@ export default async function Documentos({
 }
 
 /** Quantos dos documentos exigidos até a etapa atual já chegaram. */
+interface DeQuem {
+  titulo: string;
+  situacao: string;
+  cliente: { nome: string; cidade: string | null } | null;
+}
+
+function deQuem(p: DeQuem): string {
+  return p.cliente?.nome ?? p.titulo;
+}
+
+/** Embaixo do nome: o projeto, a cidade (se o título ainda não a diz) e se já acabou. */
+function apoioDoDossie(p: DeQuem): string {
+  const titulo = semAcento(p.titulo) === semAcento(deQuem(p)) ? null : p.titulo;
+  const cidade = p.cliente?.cidade && !titulo?.includes(p.cliente.cidade) ? p.cliente.cidade : null;
+  return [titulo, cidade, p.situacao === "concluido" ? "concluído" : null].filter(Boolean).join(" · ") || "sem cidade";
+}
+
 function Progresso({ feitos, total }: { feitos: number; total: number }) {
   if (total === 0) return <span className="fraco">—</span>;
   const pct = Math.round((feitos / total) * 100);

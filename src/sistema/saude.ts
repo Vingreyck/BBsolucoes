@@ -6,6 +6,8 @@
  * responde 503 — ou quando nem responde, que é o caso de o site ter caído.
  */
 
+import type { EstadoDaChave } from "@/push/fcm";
+
 export interface Verificacao {
   nome: string;
   ok: boolean;
@@ -100,6 +102,26 @@ export function verificarAnexosPendentes(
   const espera = agora - pendentes.maisAntigo.getTime();
   const texto = `${pendentes.quantidade}, o mais antigo há ${idade(espera)}`;
   return { nome, ok: espera <= 6 * HORA, detalhe: texto };
+}
+
+/**
+ * As chaves que fazem o celular da equipe tocar. Nulo quando a Google ou a Apple
+ * não respondeu e nada mais está errado: não dá para dizer que está bom nem que
+ * quebrou, e a rodada seguinte pergunta de novo.
+ */
+export function verificarPush(chave: { android: EstadoDaChave; iphone: EstadoDaChave }): Verificacao | null {
+  const nome = "avisos no celular";
+  const lados = [
+    { estado: chave.android, aparelho: "Android", dona: "a Google" },
+    { estado: chave.iphone, aparelho: "iPhone", dona: "a Apple" },
+  ];
+  const problemas = [
+    ...lados.filter((l) => l.estado === "recusada").map((l) => `${l.dona} recusou a chave do ${l.aparelho}`),
+    ...lados.filter((l) => l.estado === "sem_chave").map((l) => `não configurado para o ${l.aparelho} (falta a chave no servidor)`),
+  ];
+  if (problemas.length) return { nome, ok: false, detalhe: problemas.join("; ") };
+  if (lados.some((l) => l.estado === "sem_resposta")) return null;
+  return { nome, ok: true, detalhe: lados.some((l) => l.estado === "ok") ? "chave em dia" : "nenhum celular cadastrado" };
 }
 
 export function verificarDisco(porcento: number | null): Verificacao {

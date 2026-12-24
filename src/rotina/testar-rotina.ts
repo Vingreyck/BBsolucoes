@@ -9,6 +9,7 @@ import {
   itensDoDia,
   listar,
   noExpediente,
+  nomeDoCliente,
   portalParado,
   resumoDaManha,
   type Assunto,
@@ -43,6 +44,7 @@ const ordem = (id: string, resto: Partial<OrdemDoDia> = {}): OrdemDoDia => ({
   iniciadaEm: null,
   criadoEm: em("2026-12-10"),
   avisado: false,
+  semWhatsapp: false,
   donoId: null,
   ...resto,
 });
@@ -70,6 +72,7 @@ const fatos = (resto: Partial<FatosDoDia> = {}): FatosDoDia => ({
   criticas: [],
   pedidosDeAcesso: 0,
   estoque: null,
+  semMaterial: [],
   ...resto,
 });
 
@@ -88,6 +91,11 @@ export function testarRotina(confere: Confere): void {
 
   igual(nomeCurto("Maria José da Silva"), "Maria Silva", "nome curto");
   igual(nomeCurto("  José  Lima "), "José Lima", "nome de duas palavras fica inteiro");
+  igual(nomeDoCliente("Maria José da Silva"), "Maria Silva", "cliente com nome comprido encurta");
+  igual(nomeDoCliente("Clínica São Lucas"), "Clínica São Lucas", "o que já é curto fica inteiro: é assim que se conhece a empresa");
+  igual(nomeDoCliente("Mercadinho Boa Esperança LTDA - ME"), "Mercadinho Boa Esperança", "sem o Ltda e o ME");
+  igual(nomeDoCliente("Maximiliano Albuquerque Vasconcelos"), "Maximiliano Vasconcelos", "três palavras compridas encurtam");
+  igual(nomeDoCliente("Ana de Sa"), "Ana de Sa", "Sa é sobrenome, não S/A");
   igual(listar(["A", "B", "C", "D"]), "A, B e mais 2", "lista de nomes corta em dois");
   igual(listar(["A", "B"]), "A e B", "lista de dois");
 
@@ -124,6 +132,8 @@ export function testarRotina(confere: Confere): void {
   // As próximas visitas
   const amanha = ordem("a", { agendadaPara: marcada("2026-12-24", "09:00"), donoId: "vend" });
   igual(item(ADM, { ordens: [amanha] }, "agenda")?.texto, "1 OS amanhã: confirme com Maria Silva", "a visita de amanhã");
+  igual(item(ADM, { ordens: [amanha] }, "agenda")?.detalhe, "A mensagem do WhatsApp já sai pronta", "com telefone, é só mandar");
+  igual(item(ADM, { ordens: [{ ...amanha, semWhatsapp: true }] }, "agenda")?.detalhe, "Falta o telefone no cadastro do cliente", "sem telefone, diz o que falta");
   igual(assuntos(VEND, { ordens: [amanha] }), ["agenda"], "o vendedor vê a visita do cliente dele");
   igual(assuntos(VEND, { ordens: [{ ...amanha, donoId: null }] }), [], "e não a dos outros");
   const segunda = ordem("a", { agendadaPara: marcada("2026-12-28", "09:00") });
@@ -164,9 +174,10 @@ export function testarRotina(confere: Confere): void {
   igual(assuntos(ADM, { propostas: [proposta("2026-12-20", { donoId: "saiu" })] }), ["proposta"], "a de quem saiu da empresa, vai");
 
   // Documentos
-  const devendo = (resto = {}) => ({ projetoId: "p", cliente: "Ana Souza", donoId: "vend", tipos: ["documento_pessoal"], etapaDesde: em("2026-12-21"), cobradoEm: null as Date | null, ...resto });
+  const devendo = (resto = {}) => ({ projetoId: "p", cliente: "Ana Souza", donoId: "vend", tipos: ["documento_pessoal"], etapaDesde: em("2026-12-21"), cobradoEm: null as Date | null, semWhatsapp: false, ...resto });
   igual(item(VEND, { devendo: [devendo()] }, "cobrar")?.texto, "Ana Souza deve documentos, ainda sem cobrança", "cliente que nunca foi cobrado");
   igual(item(VEND, { devendo: [devendo({ cobradoEm: em("2026-12-22") }), devendo()] }, "cobrar")?.texto, "2 clientes devem documentos, 1 ainda sem cobrança", "dois, um já cobrado");
+  igual(item(VEND, { devendo: [devendo({ semWhatsapp: true })] }, "cobrar")?.detalhe, "Falta o telefone no cadastro do cliente", "deve papel e não tem telefone");
   igual(item(VEND, { devendo: [devendo({ cobradoEm: em("2026-12-22") })] }, "cobrar")?.agir, false, "cobrado ontem: espera o cliente juntar os papéis");
   igual(item(VEND, { devendo: [devendo({ cobradoEm: em("2026-12-19") })] }, "cobrar")?.agir, true, "cobrado há quatro dias: cobra de novo");
   igual(assuntos({ ...VEND, documentos: new Set(["contrato"]) }, { devendo: [devendo()] }), [], "quem não pode abrir o documento não vê a cobrança dele");
@@ -203,6 +214,34 @@ export function testarRotina(confere: Confere): void {
   igual(item(EST, { estoque: { ...estoque, comprar: [{ nome: "Cabo 6 mm", saldo: -2, faltaEm: QUARTA }] } }, "compra")?.agir, false, "saldo negativo é contagem para acertar: não toca");
   confere(!itensDoDia(EST, fatos({ estoque, ordens: [ordem("a", { responsavelId: "est" })], pedidosDeAcesso: 3 })).some((i) => i.link.startsWith("/os") || i.link.startsWith("/admin")), "o estoquista nunca recebe link que ele não abre");
 
+  // OS sem material no estoque
+  const semMat = (id: string, dia: string | null, cliente = "Luciana Freitas") => ({
+    id,
+    numero: 47,
+    cliente,
+    dia,
+    falta: [
+      { itemId: "m", nome: "Microinversor", unidade: "un", precisa: 4, quantidade: 2 },
+      { itemId: "c", nome: "Cabo 6 mm", unidade: "m", precisa: 40, quantidade: 8.5 },
+    ],
+  });
+  const falta1 = item(ENG, { semMaterial: [semMat("a", "2026-12-24")] }, "material");
+  igual(
+    [falta1?.texto, falta1?.detalhe, falta1?.link, falta1?.tom, falta1?.agir],
+    ["Falta material para a OS de Luciana Freitas, amanhã", "Compre ou remarque: 2 un de Microinversor e 8,5 m de Cabo 6 mm", "/os/a", "perigo", true],
+    "falta material: que OS, quando, o quê",
+  );
+  igual(item(ADM, { semMaterial: [semMat("a", "2026-12-28")] }, "material")?.texto, "Falta material para a OS de Luciana Freitas, na segunda", "na semana, pelo nome do dia");
+  igual(item(ADM, { semMaterial: [semMat("a", "2026-12-28")] }, "material")?.agir, false, "com cinco dias dá tempo de comprar: não toca");
+  igual(item(ADM, { semMaterial: [semMat("a", "2026-12-30")] }, "material")?.texto, "Falta material para a OS de Luciana Freitas, em 30/12", "a uma semana, a data");
+  igual(
+    item(ADM, { semMaterial: [semMat("a", "2026-12-23"), semMat("b", "2026-12-26", "José Lima")] }, "material")?.texto,
+    "Falta material para 2 OS, a primeira hoje: Luciana Freitas e José Lima",
+    "mais de uma, numa linha só",
+  );
+  igual(assuntos(ADM, { semMaterial: [semMat("a", null), semMat("b", "2026-12-20"), semMat("c", "2027-01-15")] }), [], "sem data, atrasada ou longe não entra");
+  igual([...assuntos(VEND, { semMaterial: [semMat("a", "2026-12-24")] }), ...assuntos(EST, { semMaterial: [semMat("a", "2026-12-24")] })], [], "é da gestão: o estoquista não abre a OS");
+
   // A ordem: a visita de hoje na frente, depois o que pede ação, o mais grave antes
   igual(
     itensDoDia(ADM, fatos({ ordens: [ordem("a", { responsavelId: "adm" }), ontem], projetos: [parado], pedidosDeAcesso: 1 })).map((i) => i.assunto),
@@ -237,5 +276,6 @@ export function testarRotina(confere: Confere): void {
   const servidor = avisoDoServidor({ nome: "backup local", ok: false, detalhe: "a última cópia tem 3 dias" });
   igual(servidor.titulo, "A cópia de segurança do banco parou", "o problema em palavras de gente");
   confere(servidor.texto.startsWith("A última cópia tem 3 dias. "), "com o detalhe na frente");
+  igual(avisoDoServidor({ nome: "avisos no celular", ok: false, detalhe: "a Google recusou a chave do Android" }), { titulo: "Aviso não está tocando no celular da equipe", texto: "A Google recusou a chave do Android. OS nova ou remarcada só aparece no sino do site e ao abrir o app." }, "a chave do push recusada, em palavras de gente");
   confere(avisoDoServidor({ nome: "novo", ok: false, detalhe: "x" }).titulo.includes("novo"), "verificação que ninguém traduziu ainda aparece com o nome dela");
 }

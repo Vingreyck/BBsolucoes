@@ -1,5 +1,7 @@
 import "dotenv/config";
 
+import { mock } from "node:test";
+
 import { and, eq, inArray, sql } from "drizzle-orm";
 
 import { ordemDoUsuario } from "@/app-movel/ordens";
@@ -12,6 +14,7 @@ import { garantirModelos } from "@/os/modelos";
 import { corrigirMaterial, registrarMaterial, removerMaterial, usarPrevisto } from "./baixa";
 import {
   ajustarSaldo,
+  contagensFechadas,
   desfazerEntrada,
   desfazerSaida,
   ErroEstoque,
@@ -25,6 +28,7 @@ import {
   salvarValores,
 } from "./estoque";
 import { lerDocumentoDeEntrada } from "./ler-documento";
+import { chaveDoNome } from "./regras";
 import { CHAVE, XML_KIT } from "./testar-estoque";
 
 /**
@@ -329,6 +333,56 @@ async function main() {
     confere(c2.repetida && (await saldo(grampo!.id)) === 10, "reenvio da fila (mesmo idCliente) não lança de novo");
     await recusa(gravarEan(quem, cabo!.id, "7896543210982"), "o mesmo código de barras não vai para dois itens");
     await recusa(lancarContagem(quem, { origem: "web", linhas: [] }), "contagem vazia é recusada");
+    confere((await contagensFechadas(empresa.id, quem.id)).includes(idContagem), "o navegador fica sabendo que esta contagem já foi lançada");
+
+    // ------------------------------------------------------- a contagem que chega horas depois
+    console.log("\nContagem que chega atrasada");
+    const ha = (minutos: number) => new Date(Date.now() - minutos * 60_000);
+    const itemNovo = async (nome: string) => {
+      const [i] = await db
+        .insert(schema.itemEstoque)
+        .values({ empresaId: empresa.id, nome, chave: chaveDoNome(nome), unidade: "m" })
+        .returning({ id: schema.itemEstoque.id });
+      return i.id;
+    };
+    const noLivro = (itemId: string, quantidade: number, minutos: number, motivo = "entrada", ordemServicoId: string | null = null) =>
+      db.insert(schema.movimentoEstoque).values({ empresaId: empresa.id, itemId, quantidade: String(quantidade), motivo, criadoEm: ha(minutos), ordemServicoId });
+    const osIniciada = async (minutos: number) => {
+      const nova = await criarOs(gestao, { clienteId: cliente.id, tipo: "corretiva", prioridade: "normal", descricao: "Em campo", responsavelId: tecnico.id });
+      await db.update(schema.ordemServico).set({ status: "em_andamento", iniciadaEm: ha(minutos) }).where(eq(schema.ordemServico.id, nova.id));
+      return nova.id;
+    };
+    const eletroduto = await itemNovo("Eletroduto da contagem atrasada");
+    const fita = await itemNovo("Fita da contagem atrasada");
+    await noLivro(eletroduto, 100, 600);
+    await noLivro(eletroduto, 50, 120);
+    await noLivro(eletroduto, -10, 60, "os", await osIniciada(180));
+    await noLivro(eletroduto, -6, 60, "os", await osIniciada(480));
+    await noLivro(fita, 20, 600);
+    await lancarContagem(quem, { origem: "web", linhas: [{ itemId: fita, contado: 15 }] });
+    // Contado há 4 horas, num celular sem sinal e com o relógio um dia adiantado.
+    const noCelular = (minutos: number) => new Date(ha(minutos).getTime() + 86_400_000).toISOString();
+    const tarde = await lancarContagem(quem, {
+      origem: "app",
+      enviadoEm: noCelular(0),
+      linhas: [
+        { itemId: eletroduto, contado: 96, contadoEm: noCelular(240) },
+        { itemId: fita, contado: 18, contadoEm: noCelular(240) },
+      ],
+    });
+    confere((await saldo(eletroduto)) === 136, "96 contados, +50 da nota e -10 da OS que vieram depois; os 6 que já estavam na rua não descontam de novo", await saldo(eletroduto));
+    confere((await saldo(fita)) === 15, "outra pessoa contou mais tarde: vale o número mais novo", await saldo(fita));
+    confere(tarde.ajustes === 1 && tarde.mantidos === 2, "a resposta diz em quantos itens o que veio depois foi mantido", tarde);
+    const [explicado] = await movimentos(empresa.id, { itemId: eletroduto });
+    confere(explicado.observacao?.includes("96 em ") && explicado.observacao.includes("o que mexeu depois foi mantido"), "o histórico explica por que 96 virou 136", explicado.observacao);
+    await lancarContagem(quem, { origem: "app", linhas: [{ itemId: eletroduto, contado: 90 }] });
+    confere((await saldo(eletroduto)) === 90, "o app antigo não manda a hora: o saldo vira o número contado, como sempre foi");
+    // O livro é carimbado pelo relógio do banco, e o do site pode estar atrás dele.
+    mock.timers.enable({ apis: ["Date"], now: Date.now() - 5_000 });
+    await lancarSaida(quem, { motivo: "perda", clienteId: null, projetoId: null, observacao: null, linhas: [{ itemId: fita, quantidade: 1 }] });
+    await lancarContagem(quem, { origem: "web", linhas: [{ itemId: fita, contado: 12 }] });
+    mock.timers.reset();
+    confere((await saldo(fita)) === 12, "a saída de um instante antes já estava na contagem, mesmo com o relógio do site atrasado", await saldo(fita));
 
     // ------------------------------------------------------------ rodada 3: previsto da instalação
     console.log("\nMaterial previsto (kit do projeto)");

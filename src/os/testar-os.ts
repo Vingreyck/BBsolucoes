@@ -10,7 +10,15 @@ import type { UsuarioApp } from "@/auth/sessao-app";
 import { db, schema } from "@/db";
 
 import { ErroOs, type Ator } from "./acesso";
-import { carregarOs, contarPorStatus, listarOs, tempoEmCampo, vistoriaDoProjeto } from "./consultas";
+import {
+  carregarOs,
+  contarPorStatus,
+  listarOs,
+  lugaresPelaVisitaAnterior,
+  tempoEmCampo,
+  vistoriaDoProjeto,
+} from "./consultas";
+import { destinoDaOs } from "./destino";
 import { abrirRetorno, agendarVisitaDeVolta, criarOs, executarAcao } from "./fluxo";
 import { aproveitarVistoria, dadosTecnicosDosProjetos } from "@/projeto/aproveitar-vistoria";
 import { faltaParaOProjeto } from "@/projeto/da-vistoria";
@@ -99,7 +107,7 @@ async function main() {
   if (!etapaExecucao) throw new Error('A esteira não tem a etapa "execucao".');
 
   const marca = `teste-os-${Date.now()}`;
-  const criados = { usuarios: [] as string[], cliente: "", projeto: "", os: [] as string[] };
+  const criados = { usuarios: [] as string[], cliente: "", projeto: "", usina: "", os: [] as string[] };
 
   try {
     // --- preparação -------------------------------------------------------
@@ -483,7 +491,22 @@ async function main() {
       criados.os.push(vist.id);
       let v = await carregarOs(gestao, vist.id);
       confere(v.checklist.length >= 15, "vistoria nasce com o roteiro completo", v.checklist.length);
+
+      // Onde o cliente fica, para a pergunta "Chegou no cliente?" e para a Rota (a venda ainda não tem usina).
+      const lugarNoApp = async (quem: { id: string; nome: string }, ordemId: string, papel: "adm" | "tecnico" = "tecnico") => {
+        const p = (await ordemDoUsuario(usuarioApp(quem.id, quem.nome, papel), ordemId))?.visitaAnterior;
+        return p ? `${p.latitude},${p.longitude}${p.valeParaRota ? " com prova" : ""}` : p;
+      };
+      const marcar = (ordemId: string, status: "cancelada" | "concluida") =>
+        db.update(schema.ordemServico).set({ status }).where(eq(schema.ordemServico.id, ordemId));
+      let lugar = await lugarNoApp(tecnico, vist.id);
+      confere(lugar === null, "a OS cancelada da mesma venda não ensina o lugar: pode ter sido teste, ou endereço errado", lugar);
+      await marcar(os1.id, "concluida");
+      lugar = await lugarNoApp(tecnico, vist.id);
+      confere(lugar === "-10.9163,-37.1996", "concluída, o app recebe o lugar do 'Cheguei' dela", lugar);
       await executarAcao(tec, vist.id, { tipo: "iniciar" }, { latitude: -10.68, longitude: -37.42 });
+      lugar = await lugarNoApp(tecnico, vist.id);
+      confere(lugar === "-10.68,-37.42", "depois do 'Cheguei' vale o lugar desta visita, ainda sem prova para a Rota", lugar);
 
       // Observação obrigatória: aterramento pede sempre, com foto ou sem.
       const aterra = v.checklist.find((i) => i.chave === "aterramento")!;
@@ -602,6 +625,72 @@ async function main() {
           volta.checklist.map((i) => i.chave),
         );
         confere(volta.descricao.includes("Visita de volta") && volta.descricao.includes("Sombra"), "a descrição lista o que medir");
+
+        lugar = await lugarNoApp(outroTecnico, volta.id);
+        confere(lugar === "-10.68,-37.42", "quem volta, mesmo sem nunca ter ido, recebe o lugar da visita mais nova", lugar);
+        confere((await lugarNoApp(adm, volta.id, "adm")) === lugar, "a gestão que abre a OS no app vê o mesmo lugar");
+        const fotoEm = (latitude: string, longitude: string) => ({
+          empresaId: empresa.id,
+          ordemServicoId: vist.id,
+          caminho: "teste://sem-arquivo",
+          mime: "image/jpeg",
+          latitude,
+          longitude,
+        });
+        const rotaNoSite = async (ordemId: string) => {
+          const os = await carregarOs(gestao, ordemId);
+          return destinoDaOs(os.cliente, os.usina, (await lugaresPelaVisitaAnterior(empresa.id, [os])).get(os.id));
+        };
+        const peloEndereco = await rotaNoSite(volta.id);
+        confere(peloEndereco?.endsWith("Brasil"), "sem foto na visita, a Rota do site vai pelo endereço", peloEndereco);
+        const [noLugar] = await db.insert(schema.osAnexo).values(fotoEm("-10.6801000", "-37.4201000")).returning({ id: schema.osAnexo.id });
+        lugar = await lugarNoApp(outroTecnico, volta.id);
+        confere(lugar?.endsWith("com prova"), "'Cheguei' e foto no mesmo lugar: o app pode usar na Rota", lugar);
+        confere(lugar?.startsWith((await rotaNoSite(volta.id)) ?? "?"), "a Rota do site e a do app vão ao mesmo lugar", lugar);
+        confere((await rotaNoSite(vist.id)) === peloEndereco, "OS encerrada não tem para onde ir: a Rota segue pelo endereço");
+        await marcar(vist.id, "cancelada");
+        lugar = await lugarNoApp(outroTecnico, volta.id);
+        confere(lugar === "-10.9163,-37.1996", "cancelada a visita com foto, vale o lugar da outra", lugar);
+        confere((await rotaNoSite(volta.id)) === peloEndereco, "que não tem prova: a Rota volta para o endereço");
+        await marcar(vist.id, "concluida");
+        await marcar(os1.id, "cancelada");
+        await db.delete(schema.osAnexo).where(eq(schema.osAnexo.id, noLugar.id));
+        await db.insert(schema.osAnexo).values([0, 1].map(() => fotoEm("-10.7000000", "-37.4500000")));
+        const daLista = (await ordensDoUsuario(usuarioApp(outroTecnico.id, outroTecnico.nome, "tecnico"))).find((o) => o.id === volta.id);
+        confere(
+          daLista?.visitaAnterior?.latitude === -10.7 && !daLista.visitaAnterior.valeParaRota,
+          "as fotos corrigem o 'Cheguei' tocado longe, e a lista leva o lugar, sem prova para a Rota",
+          daLista?.visitaAnterior,
+        );
+        confere((await rotaNoSite(volta.id)) === peloEndereco, "fotos longe do 'Cheguei': a Rota do site vai pelo endereço");
+
+        const [usina] = await db
+          .insert(schema.usina)
+          .values({ empresaId: empresa.id, clienteId: cliente.id, nome: `Usina ${marca}`, latitude: "-10.7100000", longitude: "-37.4600000" })
+          .returning({ id: schema.usina.id });
+        criados.usina = usina.id;
+        await db.update(schema.ordemServico).set({ usinaId: usina.id }).where(eq(schema.ordemServico.id, volta.id));
+        confere((await lugarNoApp(outroTecnico, volta.id)) === null, "usina com coordenada: vale a dela, e o lugar da visita não vai");
+        await db.update(schema.usina).set({ latitude: "0", longitude: "0" }).where(eq(schema.usina.id, usina.id));
+        lugar = await lugarNoApp(outroTecnico, volta.id);
+        confere(lugar === "-10.7,-37.45", "usina com coordenada zerada pelo portal: vale o lugar da visita", lugar);
+
+        // A vistoria foi antes de a usina existir: é a venda que diz de qual usina ela era.
+        await db.update(schema.projeto).set({ usinaId: usina.id }).where(eq(schema.projeto.id, projeto.id));
+        await db.update(schema.ordemServico).set({ projetoId: null }).where(eq(schema.ordemServico.id, volta.id));
+        const [noSitio] = await db
+          .insert(schema.osEvento)
+          .values({ empresaId: empresa.id, ordemServicoId: os2.id, tipo: "iniciada", latitude: "-10.3000000", longitude: "-37.9000000" })
+          .returning({ id: schema.osEvento.id });
+        lugar = await lugarNoApp(outroTecnico, volta.id);
+        confere(lugar === "-10.7,-37.45", "a vistoria da venda vale para a usina que nasceu dela, mesmo com visita mais nova sem usina", lugar);
+        await db.update(schema.ordemServico).set({ usinaId: null, projetoId: projeto.id }).where(eq(schema.ordemServico.id, volta.id));
+        await db.update(schema.ordemServico).set({ usinaId: usina.id }).where(eq(schema.ordemServico.id, os2.id));
+        lugar = await lugarNoApp(outroTecnico, volta.id);
+        confere(lugar === "-10.3,-37.9", "OS sem usina usa a da venda: a visita mais nova à mesma usina vale", lugar);
+        await db.delete(schema.osEvento).where(eq(schema.osEvento.id, noSitio.id));
+        await db.update(schema.ordemServico).set({ usinaId: null }).where(eq(schema.ordemServico.id, os2.id));
+        await db.update(schema.projeto).set({ usinaId: null }).where(eq(schema.projeto.id, projeto.id));
       }
       await recusa(
         agendarVisitaDeVolta(tec, vist.id, { responsavelId: outroTecnico.id }),
@@ -693,6 +782,7 @@ async function main() {
       await db.delete(schema.projetoEvento).where(eq(schema.projetoEvento.projetoId, criados.projeto));
       await db.delete(schema.projeto).where(eq(schema.projeto.id, criados.projeto));
     }
+    if (criados.usina) await db.delete(schema.usina).where(eq(schema.usina.id, criados.usina));
     if (criados.cliente) {
       // A UC que a vistoria cadastrou segura o cliente (chave estrangeira): sai antes.
       await db.delete(schema.unidadeConsumidora).where(eq(schema.unidadeConsumidora.clienteId, criados.cliente));

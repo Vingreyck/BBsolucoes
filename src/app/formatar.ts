@@ -61,3 +61,8 @@ export function semAcento(texto: string): string {
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "");
 }
+
+/** O rótulo das listas vem no plural; com um só: "1 ordem", "1 item", "1 usina com alerta". */
+export function noSingular(rotulo: string): string {
+  return rotulo.replace(/^\S+/, (p) => (p.endsWith("ns") ? `${p.slice(0, -2)}m` : p.replace(/s$/, "")));
+}

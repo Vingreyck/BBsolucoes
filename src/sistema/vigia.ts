@@ -1,7 +1,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { and, eq, like, sql } from "drizzle-orm";
+import { and, desc, eq, like, sql } from "drizzle-orm";
 
 import { assuntoResolvido, avisarFuncoes } from "@/avisos/avisos";
 import { TEM_COLETOR } from "@/collectors/rotulos";
@@ -9,6 +9,8 @@ import { db, schema } from "@/db";
 import { lerEstadoEnvio } from "@/db/backup-remoto";
 import { senhaDoBackup } from "@/db/cofre-backup";
 import { diaDe } from "@/estoque/analise";
+import { conferirApns } from "@/push/apns";
+import { conferirFcm } from "@/push/fcm";
 
 import { lerEstadoColetor, usoDoDisco } from "./alertas";
 import {
@@ -18,6 +20,7 @@ import {
   verificarBackupLocal,
   verificarColetor,
   verificarDisco,
+  verificarPush,
   type Verificacao,
 } from "./saude";
 
@@ -71,6 +74,26 @@ export function copiaLocalMaisNova(): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * O celular da equipe ainda toca? Quem manda push nunca lança, para a OS não
+ * falhar por causa do aviso. Por isso a chave apagada ou trocada só ia para o
+ * log: os celulares paravam de tocar, e ninguém ficava sabendo.
+ */
+export async function avisosNoCelular(): Promise<Verificacao | null> {
+  const { aparelhoPush } = schema;
+  const aparelhos = await db
+    .select({ plataforma: aparelhoPush.plataforma, token: aparelhoPush.token })
+    .from(aparelhoPush)
+    .orderBy(desc(aparelhoPush.atualizadoEm));
+  const doAndroid = aparelhos.find((a) => a.plataforma !== "ios");
+  const temIphone = aparelhos.some((a) => a.plataforma === "ios");
+  const [android, iphone] = await Promise.all([
+    doAndroid ? conferirFcm(doAndroid.token) : ("sem_aparelho" as const),
+    temIphone ? conferirApns() : ("sem_aparelho" as const),
+  ]);
+  return verificarPush({ android, iphone });
 }
 
 /** As cópias de segurança e o disco: o que não depende do banco para responder. */

@@ -1,6 +1,8 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import Link from "next/link";
 
+import { noSingular } from "../formatar";
+
 /**
  * Paginação com números, para toda lista longa do sistema.
  *
@@ -111,7 +113,7 @@ export function Paginacao({
           </>
         ) : (
           <>
-            {total.toLocaleString("pt-BR")} {rotulo}
+            {total.toLocaleString("pt-BR")} {total === 1 ? noSingular(rotulo) : rotulo}
           </>
         )}
       </p>

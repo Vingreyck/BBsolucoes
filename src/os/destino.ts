@@ -13,7 +13,9 @@
  * - o complemento ("apto 2", "perto da padaria") e o "S/N" confundem a busca e
  *   ficam de fora (o complemento continua na tela, para o técnico ler);
  * - a coordenada da usina só vale se for confiável: o portal manda "0,0" quando não sabe, e
-   coordenada fora do Brasil é lixo. Sendo boa, chega na porta e ganha do endereço.
+ *   coordenada fora do Brasil é lixo. Sendo boa, chega na porta e ganha do endereço;
+ * - em povoado e em rua sem número o endereço para longe da casa: se alguém já esteve lá e
+ *   deixou prova, a rota vai ao lugar da visita (ver `visita-anterior.ts`).
  */
 
 export interface EnderecoDoCliente {
@@ -67,20 +69,29 @@ export function destinoEmTexto(c: EnderecoDoCliente): string | null {
   return partes.filter(Boolean).join(", ");
 }
 
+/** A coordenada vem do banco como texto ("-10.9123456"); aceita número também. */
+type UsinaNoBanco = { latitude: string | number | null; longitude: string | number | null };
+
+/** Onde a usina fica, se o portal disse e dá para confiar. */
+export function coordenadaDaUsina(usina?: UsinaNoBanco | null): { latitude: number; longitude: number } | null {
+  const numero = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? null : Number(v));
+  const latitude = numero(usina?.latitude);
+  const longitude = numero(usina?.longitude);
+  return latitude !== null && longitude !== null && coordenadaValida(latitude, longitude) ? { latitude, longitude } : null;
+}
+
 /**
- * O que o Maps recebe como destino: a coordenada da usina, se for confiável (chega
- * na porta); senão o endereço do cliente; senão a cidade.
+ * O que o Maps recebe como destino: a coordenada da usina, se for confiável (chega na
+ * porta); senão o lugar da visita anterior, se tiver prova; senão o endereço do
+ * cliente; senão a cidade.
  */
 export function destinoDaOs(
   cliente: EnderecoDoCliente,
-  // A coordenada vem do banco como texto ("-10.9123456"); aceita número também.
-  usina?: { latitude: string | number | null; longitude: string | number | null } | null,
+  usina?: UsinaNoBanco | null,
+  visita?: { latitude: number; longitude: number; valeParaRota: boolean } | null,
 ): string | null {
-  const numero = (v: string | number | null | undefined) => (v === null || v === undefined || v === "" ? null : Number(v));
-  const lat = numero(usina?.latitude);
-  const lon = numero(usina?.longitude);
-  if (coordenadaValida(lat, lon)) return `${lat},${lon}`;
-  return destinoEmTexto(cliente);
+  const ponto = coordenadaDaUsina(usina) ?? (visita?.valeParaRota ? visita : null);
+  return ponto ? `${ponto.latitude},${ponto.longitude}` : destinoEmTexto(cliente);
 }
 
 /** O link que abre o Google Maps já com a rota traçada, saindo de onde a pessoa está. */

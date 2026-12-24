@@ -13,6 +13,7 @@ import {
   consumoPorOs,
   diaADia,
   diaDe,
+  faltaPorOs,
   inicioDoDia,
   montarPosicao,
   somarDias,
@@ -22,6 +23,7 @@ import {
   type ItemDoRelatorio,
   type MaterialNaOs,
   type OsDoConsumo,
+  type OsSemMaterial,
   type Perda,
 } from "./analise";
 import { arredondar, MOTIVOS_SAIDA, previstoDoKit, type MotivoSaida } from "./regras";
@@ -193,20 +195,22 @@ export interface PrevistoForaDoEstoque {
 /**
  * O que as OS abertas vão pedir do estoque. Instalação: o kit (o previsto da
  * OS, ou calculado agora do projeto), menos o que já foi registrado. Outros
- * tipos: o que aquele tipo de OS costuma levar, pelo histórico.
+ * tipos: o que aquele tipo de OS costuma levar, pelo histórico (a parte pesada:
+ * `estimar: false` fica só com o previsto).
  */
-export async function demandaDasOsAbertas(empresaId: string) {
+export async function demandaDasOsAbertas(empresaId: string, { estimar = true }: { estimar?: boolean } = {}) {
   const [itens, abertas, { consumos }] = await Promise.all([
     itensDoRelatorio(empresaId),
     db.query.ordemServico.findMany({
       where: and(eq(schema.ordemServico.empresaId, empresaId), notInArray(schema.ordemServico.status, ["concluida", "cancelada"])),
-      columns: { id: true, numero: true, tipo: true, agendadaPara: true },
+      columns: { id: true, numero: true, tipo: true, status: true, agendadaPara: true },
       with: {
+        cliente: { columns: { nome: true } },
         projeto: { columns: { inversorModeloId: true, inversorQtd: true, moduloModeloId: true, moduloQtd: true, equipamentos: true } },
       },
       orderBy: asc(schema.ordemServico.agendadaPara),
     }),
-    consumoDasOs(empresaId),
+    estimar ? consumoDasOs(empresaId) : { consumos: [] },
   ]);
   const tipico = usoTipico(
     consumos
@@ -275,11 +279,56 @@ export async function demandaDasOsAbertas(empresaId: string) {
       const abate = Math.min(l.quantidade, jaUsado.get(l.itemId) ?? 0);
       jaUsado.set(l.itemId, (jaUsado.get(l.itemId) ?? 0) - abate);
       const falta = arredondar(l.quantidade - abate);
-      if (falta > 0) demandas.push({ itemId: l.itemId, quantidade: falta, dia, numero: os.numero, base });
+      if (falta > 0) demandas.push({ itemId: l.itemId, quantidade: falta, dia, osId: os.id, numero: os.numero, base });
     }
   }
   const saldos = await saldosAntes(empresaId, null);
-  return { itens: ativos, saldos, demandas, semPrevisao, foraDoEstoque, abertas: abertas.length };
+  return { itens: ativos, saldos, demandas, semPrevisao, foraDoEstoque, abertas: abertas.length, ordens: abertas };
+}
+
+const EM_CAMPO = new Set<string>(["em_deslocamento", "em_andamento"]);
+
+/**
+ * As OS que o estoque não cobre, a mais próxima primeiro. A que já está em campo
+ * não aparece, porque o material dela já saiu; mas leva a parte dela do saldo.
+ */
+export async function osSemMaterial(empresaId: string, hoje = diaDe(new Date())): Promise<OsSemMaterial[]> {
+  const d = await demandaDasOsAbertas(empresaId, { estimar: false });
+  const faltas = faltaPorOs(d.saldos, d.demandas, hoje);
+  const itens = new Map(d.itens.map((i) => [i.id, i]));
+  return d.ordens
+    .filter((o) => faltas.has(o.id) && !EM_CAMPO.has(o.status))
+    .map((o) => ({
+      id: o.id,
+      numero: o.numero,
+      cliente: o.cliente.nome,
+      dia: o.agendadaPara ? o.agendadaPara.toISOString().slice(0, 10) : null,
+      falta: faltas.get(o.id)!.map((f) => ({
+        itemId: f.itemId,
+        nome: itens.get(f.itemId)?.nome ?? "item",
+        unidade: itens.get(f.itemId)?.unidade ?? "un",
+        precisa: f.precisa,
+        quantidade: f.falta,
+      })),
+    }))
+    .sort((a, b) => (a.dia ?? "9999").localeCompare(b.dia ?? "9999") || a.numero - b.numero);
+}
+
+/**
+ * O que está com as equipes agora: o previsto das OS em atendimento que ninguém
+ * registrou ainda. Está no saldo, mas não está na prateleira.
+ */
+export async function materialComEquipes(empresaId: string): Promise<{ porItem: Map<string, number>; ordens: number[] }> {
+  const d = await demandaDasOsAbertas(empresaId, { estimar: false });
+  const emCampo = new Set(d.ordens.filter((o) => EM_CAMPO.has(o.status)).map((o) => o.id));
+  const porItem = new Map<string, number>();
+  const ordens = new Set<number>();
+  for (const x of d.demandas) {
+    if (!emCampo.has(x.osId)) continue;
+    porItem.set(x.itemId, arredondar((porItem.get(x.itemId) ?? 0) + x.quantidade));
+    ordens.add(x.numero);
+  }
+  return { porItem, ordens: [...ordens].sort((a, b) => a - b) };
 }
 
 // ------------------------------------------------------------------ perdas

@@ -5,9 +5,11 @@ import { db, schema } from "@/db";
 import { materiaisDasOs, serializarMaterial, type MaterialDaOs } from "@/estoque/baixa";
 import { previstosDasOs, serializarPrevisto, type PrevistoDaOs } from "@/estoque/previsto";
 import { ordemServico as osTable } from "@/db/schema";
+import { lugaresPelaVisitaAnterior } from "@/os/consultas";
 import { detalheDoEvento } from "@/os/formatar";
 import { notasDasOs } from "@/os/notas";
 import { EVENTO_ROTULO } from "@/os/tipos";
+import type { LugarDaVisita } from "@/os/visita-anterior";
 
 import { pode } from "./permissoes";
 
@@ -42,7 +44,7 @@ function buscar(filtro: SQL | undefined) {
     with: {
       cliente: true,
       usina: true,
-      projeto: { columns: { id: true, titulo: true } },
+      projeto: { columns: { id: true, titulo: true, usinaId: true } },
       responsavel: { columns: { id: true, nome: true } },
       checklist: { orderBy: (item, { asc }) => [asc(item.ordem)] },
       anexos: {
@@ -142,6 +144,7 @@ export function serializarOrdem(
   notas: Nota[] = [],
   materiais: MaterialDaOs[] = [],
   previstos: PrevistoDaOs[] = [],
+  visitaAnterior: LugarDaVisita | null = null,
 ) {
   return {
     id: o.id,
@@ -174,6 +177,12 @@ export function serializarOrdem(
           longitude: numeroOuNulo(o.usina.longitude),
         }
       : null,
+    /**
+     * Onde o cliente fica, quando a usina não diz e alguém já esteve lá (ver
+     * `os/visita-anterior.ts`). O app usa para perguntar "Chegou no cliente?" e, se
+     * `valeParaRota`, como destino do botão Rota.
+     */
+    visitaAnterior,
     responsavel: o.responsavel ? { id: o.responsavel.id, nome: o.responsavel.nome } : null,
     projeto: o.projeto ? { id: o.projeto.id, titulo: o.projeto.titulo } : null,
     resultado: o.resultado,
@@ -264,15 +273,18 @@ export async function ordensDoUsuario(usuario: UsuarioApp): Promise<OrdemApp[]> 
     modelosDa(usuario.empresaId),
   ]);
   const ids = ordens.map((o) => o.id);
-  const [notasLidas, materiaisLidos, previstosLidos] = await Promise.all([
+  const [notasLidas, materiaisLidos, previstosLidos, lugares] = await Promise.all([
     notasDasOs(usuario.empresaId, ids),
     materiaisDasOs(usuario.empresaId, ids),
     previstosDasOs(usuario.empresaId, ids),
+    lugaresPelaVisitaAnterior(usuario.empresaId, ordens),
   ]);
   const notas = porOs(notasLidas);
   const materiais = agruparPorOs(materiaisLidos);
   const previstos = agruparPorOs(previstosLidos);
-  return ordens.map((o) => serializarOrdem(o, modelos.get(o.tipo), notas.get(o.id), materiais.get(o.id), previstos.get(o.id)));
+  return ordens.map((o) =>
+    serializarOrdem(o, modelos.get(o.tipo), notas.get(o.id), materiais.get(o.id), previstos.get(o.id), lugares.get(o.id)),
+  );
 }
 
 /** Uma OS, só se estiver no escopo de quem pede — senão, como se não existisse. */
@@ -285,10 +297,11 @@ export async function ordemDoUsuario(
     modelosDa(usuario.empresaId),
   ]);
   if (!ordem) return null;
-  const [notas, materiais, previstos] = await Promise.all([
+  const [notas, materiais, previstos, lugares] = await Promise.all([
     notasDasOs(usuario.empresaId, [ordem.id]),
     materiaisDasOs(usuario.empresaId, [ordem.id]),
     previstosDasOs(usuario.empresaId, [ordem.id]),
+    lugaresPelaVisitaAnterior(usuario.empresaId, [ordem]),
   ]);
-  return serializarOrdem(ordem, modelos.get(ordem.tipo), notas, materiais, previstos);
+  return serializarOrdem(ordem, modelos.get(ordem.tipo), notas, materiais, previstos, lugares.get(ordem.id));
 }

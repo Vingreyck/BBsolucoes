@@ -90,7 +90,7 @@ export default async function Relatorios({
         meta={
           linhas.length ? (
             <span>
-              {linhas.length} usinas com dados · {enviados} enviados
+              {linhas.length} {linhas.length === 1 ? "usina" : "usinas"} com dados · {enviados} {enviados === 1 ? "enviado" : "enviados"}
               {abaixo ? ` · ${abaixo} abaixo do esperado` : ""}
               {linhas[0]?.resumo.referencia
                 ? ` · régua do mês: ${numeroBr(linhas[0].resumo.referencia, 1)} kWh/kWp/dia`

@@ -2,11 +2,12 @@ import { and, count, desc, eq, inArray, isNotNull, isNull, min } from "drizzle-o
 
 import { tiposDoPapel } from "@/auth/permissao";
 import { db, schema } from "@/db";
+import { numeroWhatsapp } from "@/documentos/cobranca";
 import { filaDeCobranca } from "@/documentos/fila-cobranca";
 import { novidadesDaEnergisa } from "@/energisa/novidades";
 import { diaDe, PRAZO_DO_FORNECEDOR, preverFalta } from "@/estoque/analise";
 import { quantidadeLegivel } from "@/estoque/regras";
-import { demandaDasOsAbertas } from "@/estoque/relatorios";
+import { demandaDasOsAbertas, osSemMaterial } from "@/estoque/relatorios";
 import { avisosDaVisita } from "@/os/aviso-cliente";
 
 import {
@@ -41,7 +42,7 @@ export async function fatosDoDia(empresaId: string, papeis: Iterable<string>, ag
     .where(and(eq(schema.usuario.empresaId, empresaId), eq(schema.usuario.ativo, true), isNotNull(schema.usuario.aprovadoEm)));
   const funcoes = new Set<string>(equipe.map((p) => p.papel));
 
-  const [ordens, projetos, propostas, conferir, fila, energisa, criticas, pedidosDeAcesso, estoque] = await Promise.all([
+  const [ordens, projetos, propostas, conferir, fila, energisa, criticas, pedidosDeAcesso, estoque, semMaterial] = await Promise.all([
     [...veem].some((p) => p !== "estoque") ? ordensAbertas(empresaId) : [],
     escritorio ? projetosAndando(empresaId) : [],
     escritorio ? propostasNoAr(empresaId) : [],
@@ -52,6 +53,7 @@ export async function fatosDoDia(empresaId: string, papeis: Iterable<string>, ag
     algum("adm") ? pedidosEsperando(empresaId) : 0,
     // O administrador só cuida do estoque quando não há estoquista.
     algum("estoque") || (algum("adm") && !funcoes.has("estoque")) ? estoqueDeHoje(empresaId, diaDe(agora)) : null,
+    algum("adm", "engenheiro") ? osSemMaterial(empresaId, diaDe(agora)) : [],
   ]);
 
   const donoDe = new Map(projetos.map((p) => [p.id, p.donoId]));
@@ -70,11 +72,13 @@ export async function fatosDoDia(empresaId: string, papeis: Iterable<string>, ag
       tipos: l.tipos,
       etapaDesde: l.etapaDesde,
       cobradoEm: l.ultimaCobranca?.quando ?? null,
+      semWhatsapp: !l.whatsapp,
     })),
     aprovados: (energisa?.novidades ?? []).filter((n) => n.precisaOs).map((n) => ({ projetoId: n.projetoId, cliente: n.cliente, desde: n.desde })),
     criticas,
     pedidosDeAcesso,
     estoque,
+    semMaterial,
   };
 }
 
@@ -101,12 +105,13 @@ async function ordensAbertas(empresaId: string): Promise<OrdemDoDia[]> {
       iniciadaEm: true,
       criadoEm: true,
     },
-    with: { cliente: { columns: { nome: true, cidade: true } }, projeto: { columns: { responsavelId: true } } },
+    with: { cliente: { columns: { nome: true, cidade: true, telefone: true } }, projeto: { columns: { responsavelId: true } } },
   });
   const avisos = await avisosDaVisita(ordens);
   return ordens.map(({ cliente, projeto, ...o }) => ({
     ...o,
     avisado: avisos.has(o.id),
+    semWhatsapp: !numeroWhatsapp(cliente.telefone),
     cliente: cliente.nome,
     cidade: cliente.cidade,
     donoId: projeto?.responsavelId ?? null,

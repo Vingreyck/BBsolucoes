@@ -125,7 +125,7 @@ export function TabelaSemDono({ usinas, clientes }: { usinas: UsinaSemDono[]; cl
           </label>
         )}
         <span className="lista-barra-rotulo" role="status">
-          {filtradas.length === usinas.length ? `${usinas.length} usinas` : `${filtradas.length} de ${usinas.length}`} ·{" "}
+          {filtradas.length === usinas.length ? `${usinas.length} ${usinas.length === 1 ? "usina" : "usinas"}` : `${filtradas.length} de ${usinas.length}`} ·{" "}
           {pendentes} esperando
         </span>
       </div>

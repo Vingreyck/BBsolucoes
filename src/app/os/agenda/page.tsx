@@ -1,6 +1,9 @@
-import { CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, List } from "lucide-react";
+import { CalendarCheck, CalendarClock, ChevronLeft, ChevronRight, List, PackageX } from "lucide-react";
 import Link from "next/link";
 
+import type { OsSemMaterial } from "@/estoque/analise";
+import { materiaisEmTexto } from "@/estoque/regras";
+import { osSemMaterial } from "@/estoque/relatorios";
 import { exigirAtorWeb } from "@/os/acesso";
 import { agendaDaSemana } from "@/os/consultas";
 import { formatarRelogio, inicioDaSemana, relogioAgora, relogioDoCampo } from "@/os/relogio";
@@ -48,7 +51,8 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<{
   const hoje = relogioAgora();
   const segunda = inicioDaSemana(relogioDoCampo(semana ? `${semana}T12:00` : null) ?? hoje);
   const dias = Array.from({ length: 7 }, (_, i) => new Date(segunda.getTime() + i * 86_400_000));
-  const { marcadas, aAgendar, pessoas } = await agendaDaSemana(ator, segunda);
+  const [{ marcadas, aAgendar, pessoas }, faltando] = await Promise.all([agendaDaSemana(ator, segunda), osSemMaterial(ator.empresaId)]);
+  const semMaterial = new Map(faltando.map((o) => [o.id, o]));
 
   // Linhas: quem usa o app (mesmo sem nada marcado — a linha vazia mostra quem
   // está livre e é onde dá para soltar uma OS), quem tem OS na semana, e
@@ -146,6 +150,7 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<{
                       {o.prazoSla ? ` · prazo ${formatarRelogio(o.prazoSla, false)}` : ""}
                       {o.responsavel ? ` · ${o.responsavel.nome.split(" ")[0]}` : ""}
                     </span>
+                    <FaltaMaterial os={semMaterial.get(o.id)} />
                   </Link>
                 </li>
               ))}
@@ -209,6 +214,7 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<{
                               {o.cliente.cidade ? ` · ${o.cliente.cidade}` : ""}
                               {o.status !== "agendada" ? ` · ${STATUS_ROTULO[o.status]?.toLowerCase()}` : ""}
                             </span>
+                            <FaltaMaterial os={semMaterial.get(o.id)} />
                           </Link>
                         ))}
                       </td>
@@ -221,6 +227,16 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<{
         </div>
       </Moldura>
     </main>
+  );
+}
+
+/** A linha "falta material" do cartão: o estoque não cobre o previsto da OS. O que falta aparece ao parar o mouse. */
+function FaltaMaterial({ os }: { os: OsSemMaterial | undefined }) {
+  if (!os) return null;
+  return (
+    <span className="falta-material" title={`Falta no estoque: ${materiaisEmTexto(os.falta, 6)}`}>
+      <PackageX size={12} aria-hidden /> falta material
+    </span>
   );
 }
 

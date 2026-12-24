@@ -101,7 +101,7 @@ export default async function Alertas({ searchParams }: { searchParams: Promise<
       <Cabecalho
         titulo="Alertas"
         selos={
-          criticos > 0 ? <span className="pilula sev-critico">{criticos} críticos</span> : undefined
+          criticos > 0 ? <span className="pilula sev-critico">{criticos} {criticos === 1 ? "crítico" : "críticos"}</span> : undefined
         }
         meta={
           abertos.length === 0 ? (

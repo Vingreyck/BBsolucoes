@@ -59,18 +59,28 @@ export function montarAssertiva(c: Pick<ContaServico, "client_email" | "private_
   return `${cabecalho}.${corpo}.${base64url(assinatura)}`;
 }
 
+/** A Google leu a chave e disse não. Rede fora do ar, ou a Google com problema, é outra coisa. */
+class ChaveRecusada extends Error {}
+
 async function tokenDeAcesso(c: ContaServico): Promise<string> {
   if (acesso && acesso.venceEm > Date.now() + 60_000) return acesso.token;
+  let assertiva: string;
+  try {
+    assertiva = montarAssertiva(c);
+  } catch {
+    throw new ChaveRecusada("A chave do Firebase está ilegível.");
+  }
   const resposta = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
       grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: montarAssertiva(c),
+      assertion: assertiva,
     }),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!resposta.ok) throw new Error(`Google recusou a chave do Firebase (${resposta.status}).`);
+  if ([400, 401, 403].includes(resposta.status)) throw new ChaveRecusada(`Google recusou a chave do Firebase (${resposta.status}).`);
+  if (!resposta.ok) throw new Error(`Google não deu o acesso ao Firebase agora (${resposta.status}).`);
   const dados = (await resposta.json()) as { access_token: string; expires_in: number };
   acesso = { token: dados.access_token, venceEm: Date.now() + dados.expires_in * 1000 };
   return acesso.token;
@@ -101,6 +111,9 @@ export function montarMensagem(token: string, a: Aviso) {
 
 export type ResultadoEnvio = "enviado" | "token_invalido" | "falhou";
 
+/** A chave do servidor, e não o aparelho. `sem_resposta`: a Google ou a Apple não respondeu, e isso não diz nada da chave. */
+export type EstadoDaChave = "ok" | "sem_aparelho" | "sem_chave" | "recusada" | "sem_resposta";
+
 /**
  * O Firebase disse que este aparelho não existe mais? Só estas duas respostas
  * dizem isso. `INVALID_ARGUMENT` sozinho também é a resposta para uma mensagem
@@ -112,24 +125,49 @@ export function aparelhoMorreu(corpo: string): boolean {
   return /UNREGISTERED/.test(corpo) || /registration token is not a valid/i.test(corpo);
 }
 
+/** O que a resposta do Firebase diz da chave. O 404 sem `UNREGISTERED` é projeto errado nela. */
+export function chaveDoFcm(status: number, corpo: string): EstadoDaChave {
+  if (status === 401 || status === 403 || (status === 404 && !aparelhoMorreu(corpo))) return "recusada";
+  return status === 429 || status >= 500 ? "sem_resposta" : "ok";
+}
+
+async function pedirAoFcm(c: ContaServico, pedido: object): Promise<{ ok: boolean; status: number; corpo: string }> {
+  const resposta = await fetch(`https://fcm.googleapis.com/v1/projects/${c.project_id}/messages:send`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      authorization: `Bearer ${await tokenDeAcesso(c)}`,
+    },
+    body: JSON.stringify(pedido),
+    signal: AbortSignal.timeout(10_000),
+  });
+  return { ok: resposta.ok, status: resposta.status, corpo: await resposta.text() };
+}
+
+/**
+ * A chave ainda faz este celular tocar? Com `validate_only` a Google confere tudo
+ * e não entrega nada. Vai sem título, que é o que o app exige para mostrar um aviso.
+ */
+export async function conferirFcm(token: string): Promise<EstadoDaChave> {
+  const c = contaDeServico();
+  if (!c) return "sem_chave";
+  try {
+    const { status, corpo } = await pedirAoFcm(c, { validate_only: true, message: { token } });
+    return chaveDoFcm(status, corpo);
+  } catch (e) {
+    return e instanceof ChaveRecusada ? "recusada" : "sem_resposta";
+  }
+}
+
 /** `token_invalido`: o app foi desinstalado ou o token trocou — pode apagar. */
 export async function enviarPush(token: string, aviso: Aviso): Promise<ResultadoEnvio> {
   const c = contaDeServico();
   if (!c) return "falhou";
   try {
-    const resposta = await fetch(`https://fcm.googleapis.com/v1/projects/${c.project_id}/messages:send`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${await tokenDeAcesso(c)}`,
-      },
-      body: JSON.stringify(montarMensagem(token, aviso)),
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (resposta.ok) return "enviado";
-    const texto = await resposta.text();
-    if (aparelhoMorreu(texto)) return "token_invalido";
-    console.warn(`[push] FCM respondeu ${resposta.status}: ${texto.slice(0, 300)}`);
+    const { ok, status, corpo } = await pedirAoFcm(c, montarMensagem(token, aviso));
+    if (ok) return "enviado";
+    if (aparelhoMorreu(corpo)) return "token_invalido";
+    console.warn(`[push] FCM respondeu ${status}: ${corpo.slice(0, 300)}`);
     return "falhou";
   } catch (e) {
     console.warn("[push] não consegui falar com o FCM:", e instanceof Error ? e.message : e);

@@ -587,14 +587,26 @@ export async function lancarContagemAction(form: FormData): Promise<void> {
       itemId: typeof l.itemId === "string" && /^[0-9a-f-]{36}$/i.test(l.itemId) ? l.itemId : "",
       contado: l.contado,
       ean: typeof l.ean === "string" ? l.ean : null,
+      contadoEm: l.contadoEm,
     }));
   const m = await tentar(async () => {
     const r = await lancarContagem(
       { id: usuario.id, empresaId: usuario.empresaId },
-      { origem: "web", observacao: texto(form, "observacao", 300) || null, idCliente: texto(form, "idCliente", 64) || null, linhas },
+      {
+        origem: "web",
+        observacao: texto(form, "observacao", 300) || null,
+        idCliente: texto(form, "idCliente", 64) || null,
+        enviadoEm: texto(form, "enviadoEm", 40),
+        linhas,
+      },
     );
     if (r.repetida) return "Esta contagem já tinha sido lançada.";
-    return `Contagem lançada: ${r.itens} ${r.itens === 1 ? "item contado" : "itens contados"}, ${r.ajustes} ${r.ajustes === 1 ? "ajuste" : "ajustes"} no saldo.`;
+    const mantidos = !r.mantidos
+      ? ""
+      : r.mantidos === 1
+        ? " Em 1 item, o que mudou depois de contado foi mantido."
+        : ` Em ${r.mantidos} itens, o que mudou depois de contado foi mantido.`;
+    return `Contagem lançada: ${r.itens} ${r.itens === 1 ? "item contado" : "itens contados"}, ${r.ajustes} ${r.ajustes === 1 ? "ajuste" : "ajustes"} no saldo.${mantidos}`;
   });
   revalidar();
   redirect(destino(m.erro ? "/estoque/contagem" : "/estoque", m));

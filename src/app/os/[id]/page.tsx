@@ -15,6 +15,7 @@ import {
   MessageSquare,
   Navigation,
   Package,
+  PackageX,
   PauseCircle,
   Pencil,
   Phone,
@@ -34,11 +35,19 @@ import { datasIsoNoTexto } from "@/datas";
 import { linkWhatsapp, numeroWhatsapp } from "@/documentos/cobranca";
 import { materiaisDasOs } from "@/estoque/baixa";
 import { previstosDasOs } from "@/estoque/previsto";
-import { itensComSaldo } from "@/estoque/estoque";
-import { quantidadeLegivel } from "@/estoque/regras";
+import { itensComSaldo, podeVerEstoque } from "@/estoque/estoque";
+import { materiaisEmTexto, quantidadeLegivel } from "@/estoque/regras";
+import { osSemMaterial } from "@/estoque/relatorios";
 import { ErroOs, exigirAtorWeb, podeExecutar } from "@/os/acesso";
 import { avisosDaVisita } from "@/os/aviso-cliente";
-import { carregarOs, comentariosDaOs, nomeDeQuemRecebe, quemUsaOApp, tempoEmCampo } from "@/os/consultas";
+import {
+  carregarOs,
+  comentariosDaOs,
+  lugaresPelaVisitaAnterior,
+  nomeDeQuemRecebe,
+  quemUsaOApp,
+  tempoEmCampo,
+} from "@/os/consultas";
 import { destinoDaOs, linkDaRota } from "@/os/destino";
 import { mensagemACaminho, mensagemDaVisita } from "@/os/mensagem-visita";
 import {
@@ -110,21 +119,24 @@ export default async function DetalheOs({
     throw e;
   }
 
-  const [comentarios, daApp, materiais, estoque, previstos] = await Promise.all([
+  const fechada = encerrada(os.status);
+  const [comentarios, daApp, materiais, estoque, previstos, semMaterial, lugares] = await Promise.all([
     comentariosDaOs(ator.empresaId, os.id),
     // Quem pode voltar na visita de volta também precisa da lista, mesmo sem ser gestão.
     ator.gestao || os.checklist.some((i) => i.agendar) ? quemUsaOApp(ator.empresaId) : Promise.resolve([]),
     materiaisDasOs(ator.empresaId, [os.id]),
     itensComSaldo(ator.empresaId),
     previstosDasOs(ator.empresaId, [os.id]),
+    fechada ? [] : osSemMaterial(ator.empresaId),
+    lugaresPelaVisitaAnterior(ator.empresaId, [os]),
   ]);
+  const falta = semMaterial.find((o) => o.id === os.id)?.falta ?? [];
   // Quem já responde pela OS continua na lista, mesmo que a conta tenha mudado de papel.
   const pessoas: { id: string; nome: string; papel: string; usaApp: boolean }[] = [...daApp];
   if (os.responsavel && !pessoas.some((p) => p.id === os.responsavel!.id)) {
     pessoas.push({ id: os.responsavel.id, nome: os.responsavel.nome, papel: "", usaApp: true });
   }
 
-  const fechada = encerrada(os.status);
   const executa = podeExecutar(ator, os);
   const gestao = ator.gestao;
   const podeResponder = executa && !fechada;
@@ -196,7 +208,8 @@ export default async function DetalheOs({
     .filter(Boolean)
     .join(" · ");
   // O botão "Rota" abre o Google Maps já com o caminho traçado até a casa do cliente.
-  const mapaCliente = linkDaRota(destinoDaOs(os.cliente, os.usina));
+  const visitaAnterior = lugares.get(os.id);
+  const mapaCliente = linkDaRota(destinoDaOs(os.cliente, os.usina, visitaAnterior));
 
   /** O caminho da OS, como no ServiceTitan: onde ela está entre abrir e concluir. */
   const PASSOS = [
@@ -484,6 +497,17 @@ export default async function DetalheOs({
       {erro && (
         <p className="aviso erro" role="alert">
           {erro}
+        </p>
+      )}
+      {falta.length > 0 && (
+        <p className="aviso atencao">
+          <PackageX size={15} aria-hidden /> <strong>Falta material no estoque para esta OS:</strong> {materiaisEmTexto(falta, 4)}.
+          {podeVerEstoque(ator.papel) && (
+            <>
+              {" "}
+              <Link href="/estoque/analise?ver=compras">Ver o que comprar</Link>
+            </>
+          )}
         </p>
       )}
 
@@ -836,17 +860,20 @@ export default async function DetalheOs({
                 <ul className="es-previsto-lista">
                   {previstos.map((p) => {
                     const usado = p.itemId ? materiais.find((m) => m.itemId === p.itemId) : undefined;
+                    const semSaldo = usado ? undefined : falta.find((x) => x.itemId === p.itemId);
                     return (
                       <li key={p.id} className={usado ? "feito" : ""}>
                         <span>
                           {quantidadeLegivel(p.quantidade)} {p.item?.unidade ?? p.unidade} · {p.item?.nome ?? p.descricao}
                         </span>
-                        <small>
+                        <small className={semSaldo ? "texto-atencao" : undefined}>
                           {usado
                             ? `registrado: ${quantidadeLegivel(usado.quantidade)}`
-                            : p.itemId
-                              ? "ainda não registrado"
-                              : "não está no estoque"}
+                            : semSaldo
+                              ? `faltam ${quantidadeLegivel(semSaldo.quantidade)} no estoque`
+                              : p.itemId
+                                ? "ainda não registrado"
+                                : "não está no estoque"}
                         </small>
                       </li>
                     );
@@ -986,6 +1013,9 @@ export default async function DetalheOs({
                     </a>
                   )}
                 </div>
+              )}
+              {visitaAnterior?.valeParaRota && (
+                <span className="cliente-os-rota">A Rota leva ao local da última visita.</span>
               )}
             </div>
           </Cartao>

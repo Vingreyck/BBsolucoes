@@ -11,7 +11,8 @@
  */
 
 import { ROTULO_DOCUMENTO } from "@/documentos/rotulos";
-import { diaDe, somarDias } from "@/estoque/analise";
+import { diaDe, somarDias, type OsSemMaterial } from "@/estoque/analise";
+import { materiaisEmTexto } from "@/estoque/regras";
 import { diasSeguintes, nomeCurto } from "@/os/mensagem-visita";
 import { relogioDe } from "@/os/relogio";
 import { numeroOs, TIPO_ROTULO } from "@/os/tipos";
@@ -34,6 +35,10 @@ const RECENTE = 7;
 const COBRAR_DE_NOVO = 4;
 /** Uma instalação leva dois ou três dias: quem já começou não está atrasado. */
 const DIAS_DE_OBRA = 3;
+/** Falta de material para uma OS aparece com uma semana de folga, que é o prazo do fornecedor. */
+const VER_FALTA = 7;
+/** E toca o celular quando só resta comprar na cidade ou remarcar. */
+const RESOLVER_FALTA = 3;
 
 // ------------------------------------------------------------------ os fatos
 
@@ -52,6 +57,8 @@ export interface OrdemDoDia {
   criadoEm: Date;
   /** O cliente já sabe o dia que está marcado. */
   avisado: boolean;
+  /** O cadastro do cliente não tem um telefone que sirva para o WhatsApp. */
+  semWhatsapp: boolean;
   /** Quem cuida da venda a que a OS serve. */
   donoId: string | null;
 }
@@ -82,6 +89,7 @@ export interface ClienteDevendo {
   tipos: string[];
   etapaDesde: Date | null;
   cobradoEm: Date | null;
+  semWhatsapp: boolean;
 }
 
 export interface PapelParaConferir {
@@ -117,6 +125,8 @@ export interface FatosDoDia {
   criticas: { nome: string; abertoEm: Date }[];
   pedidosDeAcesso: number;
   estoque: EstoqueDoDia | null;
+  /** As OS marcadas que o estoque não cobre. */
+  semMaterial: OsSemMaterial[];
 }
 
 export interface PessoaDoDia {
@@ -145,6 +155,7 @@ export type Assunto =
   | "acesso"
   | "compra"
   | "separar"
+  | "material"
   | "nota"
   | "saldo";
 
@@ -168,6 +179,19 @@ const EM_CAMPO = new Set(["em_deslocamento", "em_andamento"]);
 const PESO_DO_TOM: Record<Tom, number> = { perigo: 0, atencao: 1, normal: 2 };
 /** O trabalho com hora marcada abre a lista: é por ele que a pessoa começa o dia. */
 const PRIMEIRO = new Set<Assunto>(["visita", "separar"]);
+
+/** O fim do nome de empresa que não ajuda a reconhecer. "SA" solto fica: também é o sobrenome Sá. */
+const FIM_DE_EMPRESA = /(?:[\s,-]+(?:ltda|eireli|epp|mei?|s\/a|s\.a\.?)\.?)+$/i;
+
+/**
+ * "Maria José da Silva" → "Maria Silva". O que já é curto fica inteiro: boa parte
+ * dos clientes é empresa, e "Clínica São Lucas" não pode virar "Clínica Lucas".
+ */
+export function nomeDoCliente(nome: string): string {
+  const partes = nome.trim().replace(FIM_DE_EMPRESA, "").split(/\s+/);
+  const inteiro = partes.join(" ");
+  return partes.length === 3 && inteiro.length <= 24 ? inteiro : nomeCurto(inteiro);
+}
 
 /** "Maria Silva", "Maria Silva e José Lima", "Maria Silva, José Lima e mais 2". */
 export function listar(nomes: string[], cabem = 2): string {
@@ -241,6 +265,7 @@ export function itensDoDia(pessoa: PessoaDoDia, f: FatosDoDia): ItemDoDia[] {
     por(projetosParados(projetos, f.agora, hoje));
   }
   if (adm || engenheiro) {
+    por(faltaMaterial(f.semMaterial, hoje));
     por(aprovadosSemOs(f.aprovados, hoje));
     por(usinasCriticas(f.criticas, hoje));
   }
@@ -267,19 +292,19 @@ function visitasDeHoje(minhas: OrdemDoDia[], hoje: string, relogio: Date): ItemD
     const hora = horaDe(o.agendadaPara!);
     return {
       ...comum,
-      texto: `OS hoje${hora ? ` às ${hora}` : ""}: ${nomeCurto(o.cliente)}`,
+      texto: `OS hoje${hora ? ` às ${hora}` : ""}: ${nomeDoCliente(o.cliente)}`,
       detalhe: [numeroOs(o.numero), TIPO_ROTULO[o.tipo] ?? o.tipo, o.cidade].filter(Boolean).join(" · "),
       link: `/os/${o.id}`,
     };
   }
   const proxima = deHoje.find((o) => o.agendadaPara! >= relogio && !EM_CAMPO.has(o.status) && horaDe(o.agendadaPara!));
   const quando = proxima
-    ? `, a ${proxima === deHoje[0] ? "primeira" : "próxima"} às ${horaDe(proxima.agendadaPara!)} (${nomeCurto(proxima.cliente)})`
+    ? `, a ${proxima === deHoje[0] ? "primeira" : "próxima"} às ${horaDe(proxima.agendadaPara!)} (${nomeDoCliente(proxima.cliente)})`
     : "";
   return {
     ...comum,
     texto: `${deHoje.length} OS hoje${quando}`,
-    detalhe: deHoje.map((o) => [horaDe(o.agendadaPara!), nomeCurto(o.cliente)].filter(Boolean).join(" ")).join(" · "),
+    detalhe: deHoje.map((o) => [horaDe(o.agendadaPara!), nomeDoCliente(o.cliente)].filter(Boolean).join(" ")).join(" · "),
     link: "/os/agenda",
   };
 }
@@ -307,7 +332,7 @@ function minhasDeOutroDia(minhas: OrdemDoDia[], hoje: string, pessoaId: string):
     assunto: "atrasada",
     texto:
       velhas.length === 1
-        ? `A OS de ${nomeCurto(o.cliente)}, de ${diaMes(diaDoRelogio(o.agendadaPara!))}, continua aberta`
+        ? `A OS de ${nomeDoCliente(o.cliente)}, de ${diaMes(diaDoRelogio(o.agendadaPara!))}, continua aberta`
         : `${velhas.length} OS suas de outros dias continuam abertas`,
     detalhe: "Conclua no app, ou peça outra data",
     link: velhas.length === 1 ? `/os/${o.id}` : `/os?tecnico=${pessoaId}`,
@@ -321,8 +346,8 @@ function passaramDoDia(ordens: OrdemDoDia[], hoje: string): ItemDoDia | null {
   if (!vencidas.length) return null;
   return {
     assunto: "atrasada",
-    texto: vencidas.length === 1 ? `1 OS passou do dia: ${nomeCurto(vencidas[0].cliente)}` : `${vencidas.length} OS passaram do dia`,
-    detalhe: vencidas.length === 1 ? "Remarque com o cliente, ou conclua" : listar(vencidas.map((o) => nomeCurto(o.cliente))),
+    texto: vencidas.length === 1 ? `1 OS passou do dia: ${nomeDoCliente(vencidas[0].cliente)}` : `${vencidas.length} OS passaram do dia`,
+    detalhe: vencidas.length === 1 ? "Remarque com o cliente, ou conclua" : listar(vencidas.map((o) => nomeDoCliente(o.cliente))),
     link: vencidas.length === 1 ? `/os/${vencidas[0].id}` : "/os",
     tom: "perigo",
     agir: vencidas.some((o) => distancia(diaLimite(o)!, hoje) <= RECENTE),
@@ -339,13 +364,16 @@ function esperandoAgenda(ordens: OrdemDoDia[], hoje: string, ativos: ReadonlySet
   if (!esperando.length) return null;
   return {
     assunto: "agendar",
-    texto: esperando.length === 1 ? `1 OS esperando técnico ou dia: ${nomeCurto(esperando[0].cliente)}` : `${esperando.length} OS esperando técnico ou dia`,
-    detalhe: esperando.length === 1 ? "Escolha quem vai e quando" : listar(esperando.map((o) => nomeCurto(o.cliente))),
+    texto: esperando.length === 1 ? `1 OS esperando técnico ou dia: ${nomeDoCliente(esperando[0].cliente)}` : `${esperando.length} OS esperando técnico ou dia`,
+    detalhe: esperando.length === 1 ? "Escolha quem vai e quando" : listar(esperando.map((o) => nomeDoCliente(o.cliente))),
     link: esperando.length === 1 ? `/os/${esperando[0].id}` : "/os/agenda",
     tom: "atencao",
     agir: esperando.some((o) => distancia(diaDe(o.criadoEm), hoje) <= 1),
   };
 }
+
+const mensagemPronta = (c: { semWhatsapp: boolean }) =>
+  c.semWhatsapp ? "Falta o telefone no cadastro do cliente" : "A mensagem do WhatsApp já sai pronta";
 
 /** As visitas do próximo dia de trabalho cujo cliente ainda não foi avisado. */
 function proximasVisitas(ordens: OrdemDoDia[], hoje: string): ItemDoDia | null {
@@ -356,11 +384,34 @@ function proximasVisitas(ordens: OrdemDoDia[], hoje: string): ItemDoDia | null {
   const quando = dia === dias[0] ? "amanhã" : NO_DIA[new Date(`${dia}T00:00:00Z`).getUTCDay()];
   return {
     assunto: "agenda",
-    texto: `${faltam.length} OS ${quando}: confirme com ${faltam.length === 1 ? nomeCurto(faltam[0].cliente) : "os clientes"}`,
-    detalhe: faltam.length === 1 ? "A mensagem do WhatsApp já sai pronta" : listar(faltam.map((o) => nomeCurto(o.cliente))),
+    texto: `${faltam.length} OS ${quando}: confirme com ${faltam.length === 1 ? nomeDoCliente(faltam[0].cliente) : "os clientes"}`,
+    detalhe: faltam.length === 1 ? mensagemPronta(faltam[0]) : listar(faltam.map((o) => nomeDoCliente(o.cliente))),
     link: faltam.length === 1 ? `/os/${faltam[0].id}` : "/os/agenda",
     tom: "normal",
     agir: false,
+  };
+}
+
+/** A equipe iria à toa: o estoque não tem o que a OS dos próximos dias vai usar. */
+function faltaMaterial(semMaterial: OsSemMaterial[], hoje: string): ItemDoDia | null {
+  const proximas = semMaterial.flatMap((o) => {
+    const faltam = o.dia ? distancia(hoje, o.dia) : -1;
+    return faltam >= 0 && faltam <= VER_FALTA ? [{ ...o, faltam }] : [];
+  });
+  if (!proximas.length) return null;
+  const [o] = proximas;
+  const quando =
+    o.faltam === 0 ? "hoje" : o.faltam === 1 ? "amanhã" : o.faltam < 7 ? NO_DIA[new Date(`${o.dia}T00:00:00Z`).getUTCDay()] : `em ${diaMes(o.dia!)}`;
+  return {
+    assunto: "material",
+    texto:
+      proximas.length === 1
+        ? `Falta material para a OS de ${nomeDoCliente(o.cliente)}, ${quando}`
+        : `Falta material para ${proximas.length} OS, a primeira ${quando}: ${listar(proximas.map((x) => nomeDoCliente(x.cliente)))}`,
+    detalhe: proximas.length === 1 ? `Compre ou remarque: ${materiaisEmTexto(o.falta)}` : "Compre o que falta, ou remarque",
+    link: proximas.length === 1 ? `/os/${o.id}` : "/estoque/analise?ver=compras",
+    tom: o.faltam <= 1 ? "perigo" : "atencao",
+    agir: o.faltam <= RESOLVER_FALTA,
   };
 }
 
@@ -370,7 +421,7 @@ function propostasParadas(propostas: PropostaSemResposta[], hoje: string): ItemD
     .filter((p) => p.dias >= DIAS_DA_PROPOSTA && p.dias <= PROPOSTA_FRIA)
     .sort((a, b) => Number(b.vistaEm !== null) - Number(a.vistaEm !== null) || a.dias - b.dias);
   if (!paradas.length) return null;
-  const comSinal = paradas.map((p) => `${nomeCurto(p.cliente)} (${p.vistaEm ? `viu ${haDias(p.dias)}` : "não abriu"})`);
+  const comSinal = paradas.map((p) => `${nomeDoCliente(p.cliente)} (${p.vistaEm ? `viu ${haDias(p.dias)}` : "não abriu"})`);
   return {
     assunto: "proposta",
     texto: paradas.length === 1 ? `Proposta sem resposta: ${comSinal[0]}` : `${paradas.length} propostas sem resposta: ${listar(comSinal)}`,
@@ -389,7 +440,7 @@ function papeisQueChegaram(papeis: PapelParaConferir[]): ItemDoDia | null {
     assunto: "conferir",
     texto:
       papeis.length === 1
-        ? `Falta conferir: ${(ROTULO_DOCUMENTO[p.tipo] ?? "documento").toLowerCase()} de ${nomeCurto(p.cliente)}`
+        ? `Falta conferir: ${(ROTULO_DOCUMENTO[p.tipo] ?? "documento").toLowerCase()} de ${nomeDoCliente(p.cliente)}`
         : `${papeis.length} papéis que os clientes mandaram faltam conferir`,
     detalhe: "Chegou pelo link do cliente: o projeto só anda depois do aceite",
     link: projetos.size === 1 ? `/documentos/${p.projetoId}#na-pasta` : "/documentos?filtro=conferir",
@@ -411,9 +462,9 @@ function clientesDevendo(devendo: ClienteDevendo[], hoje: string): ItemDoDia | n
     assunto: "cobrar",
     texto:
       devendo.length === 1
-        ? `${nomeCurto(c.cliente)} deve documentos${nunca ? ", ainda sem cobrança" : ""}`
+        ? `${nomeDoCliente(c.cliente)} deve documentos${nunca ? ", ainda sem cobrança" : ""}`
         : `${devendo.length} clientes devem documentos${semCobranca}`,
-    detalhe: "A mensagem do WhatsApp já sai pronta",
+    detalhe: mensagemPronta(devendo.length === 1 ? c : { semWhatsapp: false }),
     link: devendo.length === 1 ? `/documentos/${c.projetoId}` : "/documentos/cobranca",
     tom: "atencao",
     agir: devendo.some(naHora),
@@ -428,8 +479,8 @@ function foraDoPrazo(projetos: ProjetoDoDia[], agora: Date, hoje: string): ItemD
   const [p] = fora;
   return {
     assunto: "prazo",
-    texto: fora.length === 1 ? `${nomeCurto(p.cliente)} passou do prazo em ${p.etapa.nome}` : `${fora.length} projetos passaram do prazo da etapa`,
-    detalhe: fora.length === 1 ? undefined : listar(fora.map((x) => nomeCurto(x.cliente))),
+    texto: fora.length === 1 ? `${nomeDoCliente(p.cliente)} passou do prazo em ${p.etapa.nome}` : `${fora.length} projetos passaram do prazo da etapa`,
+    detalhe: fora.length === 1 ? undefined : listar(fora.map((x) => nomeDoCliente(x.cliente))),
     link: fora.length === 1 ? `/projeto/${p.id}` : "/esteira",
     tom: "perigo",
     agir: fora.some((x) => distancia(diaDe(x.prazoEtapa!), hoje) <= RECENTE),
@@ -446,9 +497,9 @@ function projetosParados(projetos: ProjetoDoDia[], agora: Date, hoje: string): I
     assunto: "parado",
     texto:
       parados.length === 1
-        ? `${nomeCurto(p.cliente)} está ${haDias(distancia(diaDe(p.etapaDesde), hoje))} em ${p.etapa.nome}`
+        ? `${nomeDoCliente(p.cliente)} está ${haDias(distancia(diaDe(p.etapaDesde), hoje))} em ${p.etapa.nome}`
         : `${parados.length} projetos parados há ${DIAS_PARADO} dias ou mais`,
-    detalhe: parados.length === 1 ? undefined : listar(parados.map((x) => nomeCurto(x.cliente))),
+    detalhe: parados.length === 1 ? undefined : listar(parados.map((x) => nomeDoCliente(x.cliente))),
     link: parados.length === 1 ? `/projeto/${p.id}` : "/esteira",
     tom: "atencao",
     agir: false,
@@ -461,9 +512,9 @@ function aprovadosSemOs(aprovados: FatosDoDia["aprovados"], hoje: string): ItemD
     assunto: "concessionaria",
     texto:
       aprovados.length === 1
-        ? `Concessionária aprovou ${nomeCurto(aprovados[0].cliente)}: falta a OS de instalação`
+        ? `Concessionária aprovou ${nomeDoCliente(aprovados[0].cliente)}: falta a OS de instalação`
         : `${aprovados.length} projetos aprovados pela concessionária sem OS de instalação`,
-    detalhe: aprovados.length === 1 ? undefined : listar(aprovados.map((a) => nomeCurto(a.cliente))),
+    detalhe: aprovados.length === 1 ? undefined : listar(aprovados.map((a) => nomeDoCliente(a.cliente))),
     link: "/esteira",
     tom: "atencao",
     agir: aprovados.some((a) => distancia(diaDe(a.desde), hoje) <= RECENTE),
@@ -618,6 +669,10 @@ const NO_SERVIDOR: Record<string, { titulo: string; fazer: string }> = {
   "anexos esperando o Drive": {
     titulo: "Fotos e documentos não estão chegando ao Drive",
     fazer: "Estão guardados no servidor, sem se perder, mas o disco vai enchendo.",
+  },
+  "avisos no celular": {
+    titulo: "Aviso não está tocando no celular da equipe",
+    fazer: "OS nova ou remarcada só aparece no sino do site e ao abrir o app.",
   },
   disco: {
     titulo: "O disco do servidor está quase cheio",

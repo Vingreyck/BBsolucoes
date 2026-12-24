@@ -231,25 +231,30 @@ async function main() {
     igual(manha.map((m) => m.quem.split(":")[0]), ["Adm", "Engenheiro", "Estoquista", "Tecnico", "Vendedor"], "um por pessoa; quem não tem nada não recebe, nem quem saiu ou espera acesso");
     const doDia = Object.fromEntries(manha.map((m) => [m.quem.split(":")[0], m.texto.split(" · ")]));
     igual(manha[0].titulo, "O seu dia, quarta 09/01", "o título é o dia");
-    igual(doDia.Tecnico, ["OS hoje às 08:30: Helena Campos", "A OS de Helena Campos, de 08/01, continua aberta"], "o técnico: a visita primeiro, e a de ontem que ninguém concluiu");
+    igual(doDia.Tecnico, ["OS hoje às 08:30: Helena Maria Campos", "A OS de Helena Maria Campos, de 08/01, continua aberta"], "o técnico: a visita primeiro, e a de ontem que ninguém concluiu");
     igual(
       doDia.Vendedor,
       ["Proposta sem resposta: Eva Pensando (viu há 3 dias)", "2 clientes devem documentos, nenhum cobrado ainda"],
       "o vendedor: a proposta mais nova de cada cliente, e quem deve papel (uma deve o contrato que acabou de sair)",
     );
-    igual(doDia.Engenheiro, ["Alerta crítico: Usina growatt", "Concessionária aprovou Gil Aprovado: falta a OS de instalação"], "o engenheiro: usina e concessionária");
+    igual(
+      doDia.Engenheiro,
+      ["Falta material para a OS de Helena Maria Campos, hoje", "Alerta crítico: Usina growatt", "Concessionária aprovou Gil Aprovado: falta a OS de instalação"],
+      "o engenheiro: a OS que o estoque não cobre, a usina e a concessionária",
+    );
     igual(doDia.Estoquista, ["Separar o material de 1 OS de hoje", "Hora de comprar Cabo 6 mm", "1 entrada esperando conferência", "1 item com saldo negativo"], "o estoquista: separar, comprar, conferir e acertar");
     igual(
       doDia.Adm,
       [
-        "1 OS passou do dia: Helena Campos",
+        "1 OS passou do dia: Helena Maria Campos",
+        "Falta material para a OS de Helena Maria Campos, hoje",
         "Alerta crítico: Usina growatt",
-        "1 OS esperando técnico ou dia: Helena Campos",
+        "1 OS esperando técnico ou dia: Helena Maria Campos",
         "1 pessoa pediu acesso ao sistema",
         "Falta conferir: contrato de Davi Assinou",
-        "Concessionária aprovou Gil Aprovado: falta a OS de instalação",
+        "e mais 1",
       ],
-      "o administrador: o de todos e o que ficou sem dono; o estoque tem quem cuide",
+      "o administrador: o de todos e o que ficou sem dono, até onde cabe no aviso; o estoque tem quem cuide",
     );
 
     console.log("\nA rodada seguinte não repete");
